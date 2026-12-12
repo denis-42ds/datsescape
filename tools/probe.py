@@ -34,6 +34,13 @@ from client.recorder import JsonlRecorder, NullRecorder, Record, Recorder
 TEST_HOST = "games-test.datsteam.dev"
 REQUEST_GAP_S = 0.4  # keeps probe calls under the 3 requests/s limit
 TIMEOUT_FACTOR = 4  # probe timeouts are looser than the bot's on purpose
+STEP_KINDS: tuple[tuple[str, str | None], ...] = (
+    ("vertical", "vertical"),
+    ("horizontal", "horizontal"),
+    ("with_start", None),
+    ("facing_path", "east"),
+    ("diagonal", None),
+)
 
 
 @dataclass(frozen=True)
@@ -271,16 +278,15 @@ def cmd_logs(ctx: Ctx, args: argparse.Namespace) -> None:
 
 
 def cmd_post_dup(ctx: Ctx, args: argparse.Namespace) -> None:
-    """A7: two different commands for one mouse in the same turn."""
-    arena = arena_result(ctx).body
+    """A7: two different commands for one mouse right after a turn change."""
+    arena = fresh_arena(ctx, args.min_next)
     mice = arena.get("mice", [])
     if not mice:
         raise SystemExit("no mice in the arena response")
     mouse_id = mice[0]["id"]
     base = {"roundId": arena["roundId"], "turnNo": arena["turnNo"]}
-    _post_move(ctx, "POST first", {**base, "mice": [{"id": mouse_id, "facing": "up"}]})
-    pause()
-    _post_move(ctx, "POST second", {**base, "mice": [{"id": mouse_id, "facing": "left"}]})
+    _post_move(ctx, "POST first (left)", {**base, "mice": [{"id": mouse_id, "facing": "left"}]})
+    _post_move(ctx, "POST second (right)", {**base, "mice": [{"id": mouse_id, "facing": "right"}]})
     print_state(wait_for_turn_after(ctx, base["turnNo"]))
 
 
@@ -322,13 +328,127 @@ def build_parser() -> argparse.ArgumentParser:
     burst.add_argument("--count", type=int, default=5)
     add("post-empty", cmd_post_empty)
     add("post-stale", cmd_post_stale)
-    add("post-dup", cmd_post_dup)
+    dup = add("post-dup", cmd_post_dup)
+    dup.add_argument("--min-next", type=float, default=1.2)
+    step = add("step-test", cmd_step_test)
+    step.add_argument("--min-next", type=float, default=1.2)
+    step.add_argument("--logs", type=int, default=6)
     add("mice", cmd_mice)
     logs = add("logs", cmd_logs)
     logs.add_argument("--count", type=int, default=10)
     send = add("send", cmd_send)
     send.add_argument("--body", required=True, help="JSON body for POST /api/move")
     return parser
+
+
+@dataclass(frozen=True)
+class StepCase:
+    kind: str
+    command: dict[str, Any]
+    start: list[int]
+
+
+def pick_neighbour(
+    mouse: dict[str, Any],
+    cells: Sequence[Sequence[int]],
+    taken: set[tuple[int, int]],
+    axis: str | None,
+) -> list[int] | None:
+    """First free neighbour cell not claimed yet, optionally restricted to an axis."""
+    x, y = mouse["position"]
+    for nx, ny in free_neighbours(mouse["position"], cells):
+        if (nx, ny) in taken:
+            continue
+        if axis == "vertical" and nx != x:
+            continue
+        if axis == "horizontal" and ny != y:
+            continue
+        if axis == "east" and nx != x + 1:
+            continue
+        return [nx, ny]
+    return None
+
+
+def build_command(kind: str, mouse: dict[str, Any], step: list[int] | None) -> dict[str, Any]:
+    x, y = mouse["position"]
+    if kind == "diagonal" or step is None:
+        path = [[x + 1, y + 1]]
+    elif kind == "with_start":
+        path = [[x, y], step]
+    else:
+        path = [step]
+    command: dict[str, Any] = {"id": mouse["id"], "path": path}
+    if kind == "facing_path":
+        command["facing"] = "left"
+    return command
+
+
+def plan_step_test(arena: dict[str, Any]) -> list[StepCase]:
+    """One command per case, each for its own mouse, none stepping into the same cell."""
+    cells = arena.get("cells", [])
+    free_mice = list(arena.get("mice", []))
+    taken: set[tuple[int, int]] = set()
+    plan: list[StepCase] = []
+    for kind, axis in STEP_KINDS:
+        for mouse in free_mice:
+            step = None if kind == "diagonal" else pick_neighbour(mouse, cells, taken, axis)
+            if step is None and kind != "diagonal":
+                continue
+            plan.append(StepCase(kind, build_command(kind, mouse, step), list(mouse["position"])))
+            if step is not None:
+                taken.add((step[0], step[1]))
+            free_mice.remove(mouse)
+            break
+    return plan
+
+
+def fresh_arena(ctx: Ctx, min_next: float) -> dict[str, Any]:
+    """Poll until a response arrives right after a turn change (nextTurnIn >= min_next)."""
+    for _ in range(8):
+        arena = arena_result(ctx).body
+        left = float(arena["nextTurnIn"])
+        if left >= min_next:
+            return arena
+        time.sleep(left)
+    raise SystemExit("could not catch the start of a turn; try a smaller --min-next")
+
+
+def print_recent_logs(ctx: Ctx, count: int) -> None:
+    result = ctx.call("GET", "/api/logs")
+    if not isinstance(result.body, list):
+        show("GET /api/logs", result)
+        return
+    for entry in result.body[-count:]:
+        print("log:", entry.get("time"), entry.get("message"))
+
+
+def cmd_step_test(ctx: Ctx, args: argparse.Namespace) -> None:
+    """A6, A11 and unclear point 6: five different commands for five mice in one turn."""
+    arena = fresh_arena(ctx, args.min_next)
+    plan = plan_step_test(arena)
+    if not plan:
+        raise SystemExit("no mouse with a free neighbour cell")
+    body = {
+        "roundId": arena["roundId"],
+        "turnNo": arena["turnNo"],
+        "mice": [case.command for case in plan],
+    }
+    _post_move(ctx, "POST step-test", body)
+    after = wait_for_turn_after(ctx, arena["turnNo"])
+    results = {move["mouseId"]: move for move in after.get("moves", [])}
+    for case in plan:
+        print(f"[{case.kind}] sent={json.dumps(case.command)} start={case.start}")
+        move = results.get(case.command["id"])
+        if move is None:
+            print("    no entry in moves[]")
+            continue
+        end = move["position"]
+        delta = (end[0] - case.start[0], end[1] - case.start[1])
+        print(
+            f"    moved={delta} facing={move['facing']} reason={move.get('reason')} "
+            f"steps={move['steps']}/{move['requested']} completed={move['completed']}"
+        )
+    print_recent_logs(ctx, args.logs)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
