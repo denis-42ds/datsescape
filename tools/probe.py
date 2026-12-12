@@ -28,6 +28,7 @@ from urllib.parse import urlsplit, urlunsplit
 import requests
 
 from client.config import ConfigError, Settings
+from client.dotenv import load_dotenv
 from client.recorder import JsonlRecorder, NullRecorder, Record, Recorder
 
 TEST_HOST = "games-test.datsteam.dev"
@@ -272,6 +273,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    load_dotenv()
     try:
         settings = Settings.from_env()
     except ConfigError as exc:
