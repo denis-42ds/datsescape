@@ -29,16 +29,8 @@ class Settings:
 
     base_url: str
     token: str = field(repr=False)
-#    auth_header: str = DEFAULT_AUTH_HEADER
-#    timeout_s: float = 2.0
-#    max_retries: int = 3
-#    retry_budget_s: float = 3.0
-#    backoff_base_s: float = 0.2
-#    backoff_max_s: float = 2.0
-#    min_request_interval_s: float = 0.0
     tick_seconds: float | None = None
     record_path: str | None = None
-
     auth_header: str = DEFAULT_AUTH_HEADER
     timeout_s: float = DEFAULT_TIMEOUT_S
     max_retries: int = DEFAULT_MAX_RETRIES
@@ -64,15 +56,8 @@ class Settings:
             base_url=base_url,
             token=token,
             auth_header=source.get("DATS_AUTH_HEADER", "").strip() or DEFAULT_AUTH_HEADER,
-#            timeout_s=_read_float(source, "DATS_TIMEOUT_S", 2.0),
-#            max_retries=_read_int(source, "DATS_MAX_RETRIES", 3),
-#            retry_budget_s=_read_float(source, "DATS_RETRY_BUDGET_S", 3.0),
-#            backoff_base_s=_read_float(source, "DATS_BACKOFF_BASE_S", 0.2),
-#            backoff_max_s=_read_float(source, "DATS_BACKOFF_MAX_S", 2.0),
-#            min_request_interval_s=_read_float(source, "DATS_MIN_REQUEST_INTERVAL_S", 0.0),
             tick_seconds=_read_optional_float(source, "DATS_TICK_SECONDS"),
             record_path=source.get("DATS_RECORD_PATH", "").strip() or None,
-#        )
             timeout_s=_read_float(source, "DATS_TIMEOUT_S", DEFAULT_TIMEOUT_S),
             max_retries=_read_int(source, "DATS_MAX_RETRIES", DEFAULT_MAX_RETRIES),
             retry_budget_s=_read_float(source, "DATS_RETRY_BUDGET_S", DEFAULT_RETRY_BUDGET_S),
