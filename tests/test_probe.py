@@ -64,3 +64,13 @@ def test_step_test_plan_shapes_match_the_cases() -> None:
 
 def test_step_test_plan_is_empty_without_mice() -> None:
     assert plan_step_test({"cells": [[0, 0]], "mice": []}) == []
+
+
+def test_step_test_plan_skips_cells_occupied_by_mice() -> None:
+    arena = {
+        "cells": [[1, 0], [1, 1], [1, 2]],
+        "mice": [{"id": "m1", "position": [1, 1]}, {"id": "m2", "position": [1, 2]}],
+    }
+    first = plan_step_test(arena)[0]
+    assert first.command["id"] == "m1"
+    assert first.command["path"] == [[1, 0]]
