@@ -329,9 +329,9 @@ def build_parser() -> argparse.ArgumentParser:
     add("post-empty", cmd_post_empty)
     add("post-stale", cmd_post_stale)
     dup = add("post-dup", cmd_post_dup)
-    dup.add_argument("--min-next", type=float, default=1.2)
+    dup.add_argument("--min-next", type=float, default=0.9)
     step = add("step-test", cmd_step_test)
-    step.add_argument("--min-next", type=float, default=1.2)
+    step.add_argument("--min-next", type=float, default=0.9)
     step.add_argument("--logs", type=int, default=6)
     add("mice", cmd_mice)
     logs = add("logs", cmd_logs)
@@ -387,7 +387,9 @@ def plan_step_test(arena: dict[str, Any]) -> list[StepCase]:
     """One command per case, each for its own mouse, none stepping into the same cell."""
     cells = arena.get("cells", [])
     free_mice = list(arena.get("mice", []))
-    taken: set[tuple[int, int]] = set()
+    taken: set[tuple[int, int]] = {
+        (mouse["position"][0], mouse["position"][1]) for mouse in free_mice
+    }
     plan: list[StepCase] = []
     for kind, axis in STEP_KINDS:
         for mouse in free_mice:
