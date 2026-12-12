@@ -12,7 +12,7 @@ from client.api import GameApi
 from client.config import ConfigError, Settings
 from client.http import GameClient
 from client.recorder import JsonlRecorder, NullRecorder
-from strategy.base import NoopStrategy
+from strategy.greedy import CoinEvacuationStrategy
 
 log = logging.getLogger("bot")
 
@@ -98,7 +98,7 @@ def main() -> int:
 
     recorder = JsonlRecorder(settings.record_path) if settings.record_path else NullRecorder()
     api = GameApi(GameClient(settings, recorder=recorder))
-    strategy: NoopStrategy = NoopStrategy()
+    strategy: CoinEvacuationStrategy = CoinEvacuationStrategy()
     send: Callable[[Any], None] = api.send_commands
     try:
         run_loop(api.fetch_state, strategy.decide, send, tick_seconds=settings.tick_seconds)
