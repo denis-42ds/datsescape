@@ -6,7 +6,7 @@ target-version = "py311"
 select = ["E", "F", "I", "UP", "B", "SIM", "PT"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["client", "models", "strategy"]
+known-first-party = ["client", "models", "strategy", "tools"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
