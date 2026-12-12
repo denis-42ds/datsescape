@@ -66,4 +66,8 @@ def fake_time() -> FakeTime:
 
 @pytest.fixture
 def settings() -> Settings:
-    return Settings(base_url="https://game.example/", token="secret-token")
+    return Settings(
+        base_url="https://game.example/",
+        token="secret-token",
+        min_request_interval_s=0.0,
+    )

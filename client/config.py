@@ -4,8 +4,19 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-# UNVERIFIED: taken from the DatsBlack sample docs. Override with DATS_AUTH_HEADER.
-DEFAULT_AUTH_HEADER = "X-API-Key"
+# Confirmed by the DatsEscape docs and the OpenAPI spec (apiKey scheme).
+# Override with DATS_AUTH_HEADER if the organizers ever change it.
+DEFAULT_AUTH_HEADER = "X-Auth-Token"
+
+# Defaults are sized for a 1.5 s turn and a limit of 3 requests/s per token:
+# a request and its retries must fit inside one turn, requests are >= 1/3 s apart.
+# Tune after probing the test server (see GAME_RULES.md, A3-A5).
+DEFAULT_TIMEOUT_S = 0.8
+DEFAULT_MAX_RETRIES = 2
+DEFAULT_RETRY_BUDGET_S = 0.6
+DEFAULT_BACKOFF_BASE_S = 0.1
+DEFAULT_BACKOFF_MAX_S = 0.4
+DEFAULT_MIN_REQUEST_INTERVAL_S = 0.34
 
 
 class ConfigError(ValueError):
@@ -18,15 +29,23 @@ class Settings:
 
     base_url: str
     token: str = field(repr=False)
-    auth_header: str = DEFAULT_AUTH_HEADER
-    timeout_s: float = 2.0
-    max_retries: int = 3
-    retry_budget_s: float = 3.0
-    backoff_base_s: float = 0.2
-    backoff_max_s: float = 2.0
-    min_request_interval_s: float = 0.0
+#    auth_header: str = DEFAULT_AUTH_HEADER
+#    timeout_s: float = 2.0
+#    max_retries: int = 3
+#    retry_budget_s: float = 3.0
+#    backoff_base_s: float = 0.2
+#    backoff_max_s: float = 2.0
+#    min_request_interval_s: float = 0.0
     tick_seconds: float | None = None
     record_path: str | None = None
+
+    auth_header: str = DEFAULT_AUTH_HEADER
+    timeout_s: float = DEFAULT_TIMEOUT_S
+    max_retries: int = DEFAULT_MAX_RETRIES
+    retry_budget_s: float = DEFAULT_RETRY_BUDGET_S
+    backoff_base_s: float = DEFAULT_BACKOFF_BASE_S
+    backoff_max_s: float = DEFAULT_BACKOFF_MAX_S
+    min_request_interval_s: float = DEFAULT_MIN_REQUEST_INTERVAL_S
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":
@@ -45,14 +64,23 @@ class Settings:
             base_url=base_url,
             token=token,
             auth_header=source.get("DATS_AUTH_HEADER", "").strip() or DEFAULT_AUTH_HEADER,
-            timeout_s=_read_float(source, "DATS_TIMEOUT_S", 2.0),
-            max_retries=_read_int(source, "DATS_MAX_RETRIES", 3),
-            retry_budget_s=_read_float(source, "DATS_RETRY_BUDGET_S", 3.0),
-            backoff_base_s=_read_float(source, "DATS_BACKOFF_BASE_S", 0.2),
-            backoff_max_s=_read_float(source, "DATS_BACKOFF_MAX_S", 2.0),
-            min_request_interval_s=_read_float(source, "DATS_MIN_REQUEST_INTERVAL_S", 0.0),
+#            timeout_s=_read_float(source, "DATS_TIMEOUT_S", 2.0),
+#            max_retries=_read_int(source, "DATS_MAX_RETRIES", 3),
+#            retry_budget_s=_read_float(source, "DATS_RETRY_BUDGET_S", 3.0),
+#            backoff_base_s=_read_float(source, "DATS_BACKOFF_BASE_S", 0.2),
+#            backoff_max_s=_read_float(source, "DATS_BACKOFF_MAX_S", 2.0),
+#            min_request_interval_s=_read_float(source, "DATS_MIN_REQUEST_INTERVAL_S", 0.0),
             tick_seconds=_read_optional_float(source, "DATS_TICK_SECONDS"),
             record_path=source.get("DATS_RECORD_PATH", "").strip() or None,
+#        )
+            timeout_s=_read_float(source, "DATS_TIMEOUT_S", DEFAULT_TIMEOUT_S),
+            max_retries=_read_int(source, "DATS_MAX_RETRIES", DEFAULT_MAX_RETRIES),
+            retry_budget_s=_read_float(source, "DATS_RETRY_BUDGET_S", DEFAULT_RETRY_BUDGET_S),
+            backoff_base_s=_read_float(source, "DATS_BACKOFF_BASE_S", DEFAULT_BACKOFF_BASE_S),
+            backoff_max_s=_read_float(source, "DATS_BACKOFF_MAX_S", DEFAULT_BACKOFF_MAX_S),
+            min_request_interval_s=_read_float(
+                source, "DATS_MIN_REQUEST_INTERVAL_S", DEFAULT_MIN_REQUEST_INTERVAL_S
+            ),
         )
 
 
