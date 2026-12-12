@@ -45,10 +45,11 @@ Marker `(!)` below is the docs' own marker for rules that can make a command beh
 
 ### Squad and sortie
 
-- 5 mice spawn together. Each: 100 HP, head up, empty cargo and slots.
+- **7** mice spawn together (organizers' news of 2026-12-12: raised from 5; the docs text still says 5).
+  Each: 100 HP, head up, empty cargo and slots.
 - Spawn grace: first **10 turns** after appearing in the start zone are free. From turn 11, each mouse still in the
   start zone loses **10% of max HP at the start of every turn**.
-- After leaving the start zone a mouse is **immune to rival attacks** for 5 turns or until it first attacks, whichever
+- After leaving the start zone a mouse is **immune to rival attacks** for **8** turns (news of 2026-12-12: raised from 5; docs text says 5) or until it first attacks, whichever
   is earlier.
 - Evacuation: a mouse hands in its coins and leaves the map; remaining cheese and equipment vanish.
 - Death: everything carried and worn drops into a **bag** on the death cell; any mouse can pick it up.
@@ -191,19 +192,43 @@ Error shapes: HTTP 400 is either `{"code": int, "errors": [str]}` (game) or `{"e
   is documented: dedupe by (time, message).
 - `GET /api/rounds`: see "Rounds and turns" (docs only).
 
+### Observed on the test server (probes of 2026-12-12)
+
+- Auth: `X-Auth-Token` works. Without it: HTTP 400 `{"error":"token is required","errCode":1}`.
+- Rounds: `GET /api/rounds` has `eventId`, `rounds[]` (`name` like `dats-escape-test-N`, `status`, `startAt`, `endAt`,
+  `duration`, `repeat`). `duration` is **1350 s = 900 turns x 1.5 s**; rounds follow each other back to back.
+- Turn is 1.5 s: `turnNo` grows by 1, `nextTurnIn` counts down. Map `size` is [823, 823].
+- Latency from the dev machine: the first request takes 1.4-2 s (connection setup), later ones 270-670 ms
+  (median about 400 ms); spikes of 1.2-4.6 s happen, once with a read timeout. A GET plus a POST needs
+  about 0.6-0.7 s of the 1.5 s turn: keep the connection warm, skip a tick instead of catching up.
+- Axes: `up` = -Y, `down` = +Y, `left` = -X, `right` = +X (a +1 Y step gave `facing: down`, a -1 X step `left`).
+- `facing` together with `path`: `facing` is ignored, the head follows the path.
+- A start cell at the front of `path` is tolerated (the step count was right), but do not send it.
+- Diagonal step: `reason: invalid`; the log says `invalid step from [x y] to [x y]: each path cell must be adjacent ...`.
+- A standing mouse occupies its cell: a path ending on it is cut, `reason: collision`, log
+  `path limited to 0/1 steps: cell [x y] is taken by another mouse`.
+- `POST /api/move` always answers HTTP 200 in these cases, with the reason in `errors`:
+  empty `mice: []` gives `empty command: no mouse moves provided`; a wrong turn gives
+  `command is for turn N, the current turn is M`; a second command in the same turn gives
+  `command already submitted this turn` (the first one stays).
+- The squad has 7 mice, ids stayed the same across sorties. Between sorties `mice` can be empty
+  (respawn takes 5 turns): do not send commands then.
+- Log texts seen: `took 10 spawn damage for overstaying (HP n)`, `mouse <id> died at [x y]`,
+  `no mice left in the maze - the squad respawns in 5 turn(s)`, `respawned 7 in respawn room N`,
+  `was hit in the side, blocked by immunity or the spawn, for 0 from [x y]`.
+- Not reproduced: HTTP 429 (five calls about 0.3 s apart stay under the limit).
+
 ## Unclear points
 
-1. **Timing vs round length.** 900 turns x 1.5 s = 1350 s, but a round `duration` is 1200 s (example test round) and the
-   finals plan says 20 min per round. Either the turn is shorter in practice or the round ends earlier.
-2. **Axis orientation.** `facing` is `up/down/left/right`; neither the docs nor the spec state how `up/down` map to
-   `-Y` / `+Y`. The initial head direction is "up".
+1. ~~Timing vs round length.~~ Resolved: `duration` is 1350 s = 900 turns x 1.5 s (the docs' "20 minutes" is approximate).
+2. ~~Axis orientation.~~ Resolved by probes: `up` = -Y, `down` = +Y, `left` = -X, `right` = +X.
 3. **Dash geometry.** Spec: the head keeps its facing, so the last step (stop cell to target cell) must match it. Most
    likely the facing at the start of the turn, so the target must be straight ahead of the stop cell along that
    facing. Not confirmed; the docs wording ("a cell from which the target is directly in front of the head") is looser.
 4. **Recall threshold.** Docs: "at most 2 mice on the map". Spec: "while fewer than `recallThreshold` are active"
    (value not exposed). `<=2` and `<N` may differ. Penalty size is only implied by the loss formula.
-5. **Stale POST.** The exact response (HTTP 400 vs 200 with `errors`) for a wrong `roundId`/`turnNo` is not stated.
-6. **Combined fields.** `facing` + `path` is defined (facing ignored). Other combinations (`heal` + `path`, `heal` + dash)
+5. ~~Stale POST.~~ Resolved: HTTP 200 with `errors: ["command is for turn N, the current turn is M"]`.
+6. **Combined fields.** `facing` + `path`: facing is ignored (observed). Other combinations (`heal` + `path`, `heal` + dash)
    are not stated explicitly; the spec says heal is "without path or facing".
 7. **Map and exit.** Exit cells are only known when visible (`evacuationCells`); start-zone coordinates are not in the API
    (only `size`). Max HP is not exposed (docs: 100). No field for the ball's speed (docs: 6 cells per turn).
@@ -240,11 +265,14 @@ Each row: assumption, then a server request or measurement that checks it. Do al
 | A14 | 500+ cells per round is cheap to satisfy | Count total path length in the recorded run |
 | A15 | Evacuation needs the turn to end on `evacuationCells` | Send a mouse through the zone, then one that stops on it; compare |
 
+Probe status. Verified on the test server: A1, A4, A6, A7, A8, A9, A11. Still open: A2, A3, A5, A10, A12, A13,
+A14, A15 (A3: http vs https latency was not measured; A5: no 429 seen yet).
+
 ## Numbers at a glance
 
 | Item | Value |
 |------|-------|
-| Squad | 5 mice, 100 HP each |
+| Squad | 7 mice (news of 2026-12-12), 100 HP each |
 | Turn / round (planned) | 1.5 s / 900 turns |
 | Request limit | 3 per second per token |
 | Normal move | 5 steps (+2 with boots) |
@@ -253,7 +281,7 @@ Each row: assumption, then a server request or measurement that checks it. Do al
 | Heal | 50 HP per cheese |
 | Capacity | 5 coins, 2 cheese (+2 each with belt) |
 | Start zone grace | 10 turns, then 10% max HP per turn |
-| Post-exit immunity | 5 turns or until first attack |
+| Post-exit immunity | 8 turns (news of 2026-12-12) or until first attack |
 | Respawn delay | 5 turns |
 | Trap cooldown | active again at N+6 |
 | Hatch / ball | 50% / 75% of max HP |
