@@ -1,6 +1,7 @@
 # GAME_RULES: DatsEscape
 
-Source: official `DatsEscape.md` (docs release of 2026-12-12). This file wins over every other source
+Sources: official `DatsEscape.md` (docs release of 2026-12-12) and the OpenAPI spec `docs/openapi.yml`
+(Swagger export; where the two differ, the spec wins for field names and shapes). This file wins over every other source
 except the live game server: the docs say that on any mismatch the server behavior has priority, and
 organizers may change rules, balance and world state during the competition (watch the news channel).
 Marker `(!)` below is the docs' own marker for rules that can make a command behave unexpectedly.
@@ -143,58 +144,79 @@ run after strikes.
 
 ### API
 
-All requests carry `X-Auth-Token`. Flow per turn: `GET /api/arena`, then one `POST /api/move`; `GET /api/logs` for details.
+Spec: `docs/openapi.yml` (3 endpoints only; `GET /api/rounds` is NOT in it). Auth: `X-Auth-Token` (apiKey scheme, confirmed).
+Flow per turn: `GET /api/arena`, then one `POST /api/move`; `GET /api/logs` for details.
 
-- `GET /api/arena`: no params. Fields known from the docs:
-  - `roundId` (string, changes with a new map), `turnNo`, `nextTurnIn` (seconds to the next turn).
-  - `mice[]`: `id`, `position [x,y]`, `facing`, `speed`, `hp`, `pocket` (coins, cheese), `equipment`.
-  - `enemy[]`: visible rivals with `id`, `seenBy` (ids of your mice that see it) and the visible data above.
-  - `cells` (visible passable cells), `walls`, `coins` and `cheese` (one `[x,y]` per item on the ground), `bags`
-    (loot bags and any equipment on the ground; far away only `position`, contents visible when your mouse stands on it),
-    `traps` (rolling balls only).
-  - `moves[]` (results of the previous turn): `mouseId`, `requested`, `steps`, `completed`, `reason`
-    (e.g. `wall`, `invalid`), `position`. Also `trapEvents`.
-  - Empty lists may be absent in JSON. Missing `enemy`, `moves`, `trapEvents` means empty array.
-- `POST /api/move` (`Content-Type: application/json`): body `{"roundId", "turnNo", "mice":[...]}`.
-  - Use `roundId` and `turnNo` from the arena just fetched. A different round or `turnNo + 1` is rejected.
-  - Per mouse: `id` plus one of: `path` (normal move), `facing` (turn), `heal` (int), dash (`target` = `enemy[].id`,
-    `path` ending in the target cell, optional `boost: true`), `recall: true`.
-  - HTTP 200 means accepted, not executed. Success body example: `{"code":0,"errors":[]}`.
-    HTTP 400 has the same schema with `code` (number) and `errors` (array of strings).
-    If the turn is stale, re-fetch the arena and recompute.
-- `GET /api/logs`: array of `{time, message}`; `[]` when empty. Example message:
-  `mouse <uuid> move truncated at [703 819]: wall (0/1 steps)`. Useful to explain `reason: "invalid"`.
-- `GET /api/rounds`: see "Rounds and turns".
+Error shapes: HTTP 400 is either `{"code": int, "errors": [str]}` (game) or `{"error": str, "errCode": int}` (gateway);
+403 is a gateway error (bad token or account status); 429 is a gateway error (rate limit). `Retry-After` is not documented.
+
+- `GET /api/arena` (no params). Required fields: `roundId`, `turnNo`, `nextTurnIn` (seconds, float), `size` ([width, height]).
+  Empty lists may be omitted (treat as `[]`). Every coordinate is `[x, y]` with integers.
+  - `mice[]` (own living mice only; an evacuated mouse is already absent): `id`, `position`, `facing`, `hp`, `speed`
+    (boots included), `pocket {coins, cheese}`, `equipment {cap, armor, boots, belt}` (1 = worn, 0 = empty),
+    `dashCooldown` (turns until a dash is allowed, 0 = ready next turn), `immunityTurns`.
+  - `enemy[]`: same fields as `mice[]` plus `teamId`, `seenBy` (own mouse ids that personally see it) and `walked`
+    (up to 4 cells entered last turn, oldest first, may be outside your vision; omitted if it did not move).
+  - `cells` (visible walkable), `walls` (visible walls): lists of `[x, y]`.
+  - `coins`, `cheese`: single items on the ground as `[x, y]`; several on one cell are reported in `bags`.
+  - `bags[]`: `{position, coins, cheese, boots, belt, armor, cap}`. Counts are zero while closed; real contents show only
+    when one of your mice stands on the cell. Ground equipment also appears here. Legacy fields `armors`, `belts`,
+    `boots`, `caps` are always omitted.
+  - `evacuationCells`: visible cells of the central exit zone (omitted when none are visible).
+    A living mouse evacuates only if it **finishes the turn** on one of them; crossing and leaving does not count.
+  - `traps[]`: only rolling balls: `{type: "ball", position, facing}` (omitted if none visible).
+  - `moves[]` (results of the last turn, one per commanded mouse): `mouseId`, `action`
+    (`move|dash|turn|heal|wait|recall`), `requested`, `steps`, `completed`, `alive`, `position`, `facing`, optional
+    `reason` (`border|wall|spawn|collision|trap|teleport|invalid|noCheese|dead|recalled`).
+    With `reason: teleport`, `steps` includes stepping onto the entrance; if `steps > 0` the entrance is
+    `path[steps-1]` of the submitted path; the jump itself adds zero steps; if `steps == 0` the entrance reactivated
+    under the mouse at its start cell. `position` is the landing cell.
+  - The docs mention `trapEvents`, but the spec has no such field; treat it as optional and unknown.
+- `POST /api/move`: body `{roundId?, turnNo?, mice: [...], recall?}`. `roundId` and `turnNo` are optional in the
+  schema but must match `GET /api/arena` when given: always send them. Per mouse (`id` required):
+  - move: `path` = every cell in order, **excluding the start cell**; at most `speed` cells. Example: from [187,50] to
+    [187,52] send `[[187,51],[187,52]]`.
+  - turn in place: `facing` only (`up|down|left|right`); ignored when a `path` is present.
+  - heal: `heal` (int) without `path` or `facing`.
+  - dash: `target` (= `enemy[].id`) + `path` ending on the target's cell; the attacker stops before it, head unchanged,
+    so the last step must match the facing; optional `boost: true` (costs cheese; `reason: noCheese` if it cannot be paid).
+  - recall: top-level boolean `recall`, valid only while fewer than `recallThreshold` mice are active.
+  - Not listed mouse waits. No field exists for equipment swap: equipment is picked up only when its slot is empty.
+  - Response HTTP 200 body `{code, errors}`: empty `errors` = queued for the next turn. A second command in the same
+    turn is NOT applied: HTTP 200 with `errors: ["command already submitted this turn"]` (first command wins).
+    So 200 does not mean accepted: always inspect `errors`.
+  - Rejected: malformed commands, unknown mouse ids, mismatched round or turn (status code for stale turns not stated).
+- `GET /api/logs`: recent messages oldest first, `[{time, message}]`; includes trap messages (ball hits with mouse id and
+  impact cell, also hits absorbed by a cap) and evacuation messages with awarded points. No pagination or cursor
+  is documented: dedupe by (time, message).
+- `GET /api/rounds`: see "Rounds and turns" (docs only).
 
 ## Unclear points
 
 1. **Timing vs round length.** 900 turns x 1.5 s = 1350 s, but a round `duration` is 1200 s (example test round) and the
    finals plan says 20 min per round. Either the turn is shorter in practice or the round ends earlier.
-2. **Axis orientation.** `facing` is `up/down/left/right`; the docs only show `+X` examples. Mapping of `up/down` to
-   `-Y` / `+Y` is not stated. The initial head direction is "up".
-3. **Dash path vs head direction.** "The last step must match the head direction" and "head stays as at dash start"
-   read ambiguously: is the head compared at the start of the turn, or after the dash path steps? Does a dash require
-   the target to be directly ahead only at the final cell?
-4. **Where `recall` lives.** The docs say "pass `recall: true`" without saying whether it is per mouse or top level
-   (it removes all mice, so likely top level or on any mouse). Penalty size for recall is only implied by the loss formula.
-5. **Idempotency of `POST /api/move`.** Not stated whether a second POST in the same turn overwrites or is rejected,
-   or what happens to a POST that arrives after the turn changed (400 vs silently dropped).
-6. **Combined fields.** Not stated whether `path` can be combined with `facing`, `heal`, or equipment swap in the same
-   mouse command. How an equipment swap is expressed in the request is not described at all.
-7. **Field shapes** not shown in the docs: `pocket`, `equipment`, `bags` (open contents), `enemy[]` full structure, `traps`
-   (ball position/direction/velocity), `trapEvents`, `cells`/`walls` encoding (flat `[x,y]` list per docs), map size,
-   exit cell and start-zone coordinates, max HP, effect/timer fields. Swagger probably covers part of this.
-8. **Exit mechanics.** Which exact cell is the evacuation teleport, whether it is visible from afar, whether a path
-   must end exactly on it, and whether mice are immune or blocked there.
-9. **Request counting.** Whether `GET /api/logs` and `GET /api/rounds` count against the 3 req/s limit (assume yes),
-   and the response to exceeding it (HTTP 429 with `Retry-After`?).
-10. **Spawn timing.** Whether the squad appears only after the first arena request of a round, and what `turnNo` and
-    `roundId` look like before and between rounds (during breaks).
-11. **"Active participant" consequences.** The docs define it but do not say what being (in)active gives or costs.
+2. **Axis orientation.** `facing` is `up/down/left/right`; neither the docs nor the spec state how `up/down` map to
+   `-Y` / `+Y`. The initial head direction is "up".
+3. **Dash geometry.** Spec: the head keeps its facing, so the last step (stop cell to target cell) must match it. Most
+   likely the facing at the start of the turn, so the target must be straight ahead of the stop cell along that
+   facing. Not confirmed; the docs wording ("a cell from which the target is directly in front of the head") is looser.
+4. **Recall threshold.** Docs: "at most 2 mice on the map". Spec: "while fewer than `recallThreshold` are active"
+   (value not exposed). `<=2` and `<N` may differ. Penalty size is only implied by the loss formula.
+5. **Stale POST.** The exact response (HTTP 400 vs 200 with `errors`) for a wrong `roundId`/`turnNo` is not stated.
+6. **Combined fields.** `facing` + `path` is defined (facing ignored). Other combinations (`heal` + `path`, `heal` + dash)
+   are not stated explicitly; the spec says heal is "without path or facing".
+7. **Map and exit.** Exit cells are only known when visible (`evacuationCells`); start-zone coordinates are not in the API
+   (only `size`). Max HP is not exposed (docs: 100). No field for the ball's speed (docs: 6 cells per turn).
+8. **Request counting.** Whether `GET /api/logs` and `GET /api/rounds` count against the 3 req/s limit (assume yes),
+   and the 429 details (no `Retry-After` documented).
+9. **Spawn timing.** The squad appears at the first arena request of a round; what `turnNo`/`roundId` look like
+   before and between rounds (breaks) is not documented.
+10. **"Active participant" consequences.** The docs define it but do not say what being (in)active gives or costs.
     Also unclear whether 500 cells is a team total or per mouse.
-12. **Equipment on ground.** Whether picking up equipment replaces a worn item of the same slot automatically, and what
-    happens to the replaced item (dropped? destroyed?).
-13. **Death and ties of `seenBy`.** Whether dash eligibility uses `seenBy` at the start of the turn only (docs say so).
+11. **Equipment swap.** The docs say a swap can be given in the same turn, but the spec has no field and says items
+    are picked up only into empty slots. Assume no swap; a dropped or replaced item is not described.
+12. **Logs volume.** "Recent messages" has no stated size or window; a long round may truncate old events.
+13. **Doc vs spec drift.** Docs mention `trapEvents`; spec does not. Organizers may change rules during the game.
 
 ## Assumptions to verify
 
@@ -202,20 +224,21 @@ Each row: assumption, then a server request or measurement that checks it. Do al
 
 | # | Assumption | How to verify |
 |---|------------|---------------|
-| A1 | Auth header is `X-Auth-Token` (confirmed by docs, replaces the old `X-API-Key` guess) | `GET /api/rounds` with the token, expect 200; without it expect 400 `errCode 1` |
+| A1 | Auth header `X-Auth-Token` works (docs and spec agree) | `GET /api/arena` or `/api/rounds` with the token: 200; without it: 400 `errCode 1` |
 | A2 | The same token works on test and prod | Same call against both domains |
 | A3 | Plain `http://` works and is faster | Time 20 calls over `http` and `https`, compare |
 | A4 | Tick is 1.5 s and `nextTurnIn` counts down to the next turn | Poll `GET /api/arena` a few times, log `turnNo` and `nextTurnIn`, record with `DATS_RECORD_PATH` |
-| A5 | Rate-limit overflow returns 429 | Short burst of 5 quick GETs; record status and headers (`Retry-After`) |
-| A6 | `up` means `-Y` (or `+Y`) | Send `facing: "up"` for one mouse; compare `facing` in the next arena; then move one step and compare coordinates |
-| A7 | A repeated POST in one turn overwrites the earlier one | Send two different moves for one mouse in one turn; see which one appears in `moves[]` |
-| A8 | A late or stale POST returns HTTP 400 with an explanatory `errors` entry | Send a POST with `turnNo - 1`; record the body |
+| A5 | Rate-limit overflow returns 429 (gateway error body) | Short burst of 5 quick GETs; record status, body and headers |
+| A6 | `up` means `-Y` (or `+Y`) | Send `facing: "up"` for one mouse; check `facing` in the next arena; then move one step and compare coordinates |
+| A7 | (Resolved by spec) a second POST in the same turn is ignored with an `errors` entry | Confirm: two different commands in one turn; `moves[]` must show the first one |
+| A8 | A stale `turnNo` is rejected; check status code and body | POST with `turnNo - 1`; record the response |
 | A9 | Empty `mice: []` is accepted (everybody waits) | POST with an empty list |
-| A10 | `recall` is accepted at top level / per mouse | Try both forms when at most 2 mice remain (test round only) |
-| A11 | Move command schema allows `facing` and `path` together | Send both for one mouse; read `errors` |
+| A10 | `recall` works at top level; find the real threshold | Test round only, when mice are few: send `recall: true`, read `errors` and `moves[]` |
+| A11 | `path` with the start cell included is rejected or gets truncated | Send a path starting from the current cell, read `errors`/`moves[]`/logs |
 | A12 | Round length matches `900 turns` | Watch `turnNo` at the end of a test round vs `endAt` from `/api/rounds` |
-| A13 | Equipment swap request format | Look in Swagger (`/openapi/`) for a field next to `path`; not in the docs |
-| A14 | Whether 500+ cells per round is cheap to satisfy | Count total path length in the recorded run |
+| A13 | Dash geometry (unclear point 3) | Dash at a visible enemy straight ahead, then one needing a turn; read `moves[]` `reason` and logs |
+| A14 | 500+ cells per round is cheap to satisfy | Count total path length in the recorded run |
+| A15 | Evacuation needs the turn to end on `evacuationCells` | Send a mouse through the zone, then one that stops on it; compare |
 
 ## Numbers at a glance
 
