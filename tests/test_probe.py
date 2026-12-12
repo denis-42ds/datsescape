@@ -1,6 +1,6 @@
 import pytest
 
-from tools.probe import summarize, with_scheme
+from tools.probe import free_neighbours, summarize, with_scheme
 
 
 def test_with_scheme_swaps_only_the_scheme() -> None:
@@ -20,3 +20,8 @@ def test_summarize_separates_the_first_call() -> None:
 def test_summarize_needs_two_measurements() -> None:
     with pytest.raises(ValueError, match="at least two"):
         summarize([0.1])
+
+
+def test_free_neighbours_keeps_only_side_adjacent_visible_cells() -> None:
+    cells = [[5, 5], [6, 5], [5, 4], [6, 6], [9, 9]]
+    assert free_neighbours([5, 5], cells) == [[6, 5], [5, 4]]

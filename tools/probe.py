@@ -214,6 +214,62 @@ def cmd_post_stale(ctx: Ctx, args: argparse.Namespace) -> None:
     _post_move(ctx, "POST stale turnNo", body)
 
 
+def free_neighbours(position: Sequence[int], cells: Sequence[Sequence[int]]) -> list[list[int]]:
+    """Visible walkable cells that share a side with `position`."""
+    visible = {(cell[0], cell[1]) for cell in cells}
+    x, y = position
+    around = ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1))
+    return [[nx, ny] for nx, ny in around if (nx, ny) in visible]
+
+
+def format_mouse(mouse: dict[str, Any], cells: Sequence[Sequence[int]]) -> str:
+    free = free_neighbours(mouse["position"], cells)
+    return (
+        f"mouse {mouse['id']} pos={mouse['position']} facing={mouse.get('facing')} "
+        f"hp={mouse.get('hp')} speed={mouse.get('speed')} pocket={mouse.get('pocket')} "
+        f"equipment={mouse.get('equipment')} dashCooldown={mouse.get('dashCooldown')} "
+        f"immunity={mouse.get('immunityTurns')} free_neighbours={free}"
+    )
+
+
+def print_state(arena: dict[str, Any]) -> None:
+    print(
+        f"turn={arena['turnNo']} round={arena['roundId']} nextTurnIn={arena['nextTurnIn']} "
+        f"enemy={len(arena.get('enemy', []))} "
+        f"evacuationCells={len(arena.get('evacuationCells', []))}"
+    )
+    cells = arena.get("cells", [])
+    for mouse in arena.get("mice", []):
+        print(format_mouse(mouse, cells))
+    for move in arena.get("moves", []):
+        print("last turn:", json.dumps(move))
+
+
+def wait_for_turn_after(ctx: Ctx, turn_no: int) -> dict[str, Any]:
+    """Poll until the server has moved past `turn_no`, so moves[] shows our command."""
+    for _ in range(4):
+        arena = arena_result(ctx).body
+        if arena["turnNo"] > turn_no:
+            return arena
+        time.sleep(float(arena.get("nextTurnIn", 0.2)) + 0.05)
+    raise SystemExit("the turn did not advance")
+
+
+def cmd_mice(ctx: Ctx, args: argparse.Namespace) -> None:
+    """Print own mice (ids, positions, free neighbour cells) and the last turn results."""
+    print_state(arena_result(ctx).body)
+
+
+def cmd_logs(ctx: Ctx, args: argparse.Namespace) -> None:
+    """Print the last messages of GET /api/logs."""
+    result = ctx.call("GET", "/api/logs")
+    if not isinstance(result.body, list):
+        show("GET /api/logs", result)
+        return
+    for entry in result.body[-args.count :]:
+        print(entry.get("time"), entry.get("message"))
+
+
 def cmd_post_dup(ctx: Ctx, args: argparse.Namespace) -> None:
     """A7: two different commands for one mouse in the same turn."""
     arena = arena_result(ctx).body
@@ -225,18 +281,19 @@ def cmd_post_dup(ctx: Ctx, args: argparse.Namespace) -> None:
     _post_move(ctx, "POST first", {**base, "mice": [{"id": mouse_id, "facing": "up"}]})
     pause()
     _post_move(ctx, "POST second", {**base, "mice": [{"id": mouse_id, "facing": "left"}]})
-    time.sleep(max(float(arena.get("nextTurnIn", 0)), 0.0) + 0.3)
-    after = arena_result(ctx).body
-    print("moves after the turn:", json.dumps(after.get("moves", [])))
+    print_state(wait_for_turn_after(ctx, base["turnNo"]))
 
 
 def cmd_send(ctx: Ctx, args: argparse.Namespace) -> None:
-    """A6, A10, A11, A13: send an arbitrary body; roundId/turnNo are filled from a fresh arena."""
+    """
+    A6, A10, A11, A13: send a body; roundId/turnNo come from a fresh arena; then show the result.
+    """
     body = json.loads(args.body)
     arena = arena_result(ctx).body
     body.setdefault("roundId", arena["roundId"])
     body.setdefault("turnNo", arena["turnNo"])
     _post_move(ctx, "POST custom", body)
+    print_state(wait_for_turn_after(ctx, body["turnNo"]))
 
 
 def cmd_rounds(ctx: Ctx, args: argparse.Namespace) -> None:
@@ -266,6 +323,9 @@ def build_parser() -> argparse.ArgumentParser:
     add("post-empty", cmd_post_empty)
     add("post-stale", cmd_post_stale)
     add("post-dup", cmd_post_dup)
+    add("mice", cmd_mice)
+    logs = add("logs", cmd_logs)
+    logs.add_argument("--count", type=int, default=10)
     send = add("send", cmd_send)
     send.add_argument("--body", required=True, help="JSON body for POST /api/move")
     return parser
