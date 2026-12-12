@@ -2,6 +2,9 @@ import pytest
 
 from client.config import DEFAULT_AUTH_HEADER, ConfigError, Settings
 
+PLANNED_TURN_S = 1.5
+RATE_LIMIT_PER_S = 3
+
 
 def test_from_env_reads_required_and_defaults() -> None:
     settings = Settings.from_env({"DATS_API_URL": "https://x", "DATS_API_TOKEN": "t"})
@@ -48,3 +51,16 @@ def test_from_env_rejects_bad_numbers(name: str, value: str) -> None:
 
 def test_token_is_not_in_repr() -> None:
     assert "secret-token" not in repr(Settings(base_url="u", token="secret-token"))
+
+
+def test_defaults_fit_the_planned_turn_and_rate_limit() -> None:
+    settings = Settings(base_url="u", token="t")
+    assert settings.auth_header == "X-Auth-Token"
+    assert settings.timeout_s < PLANNED_TURN_S
+    assert settings.retry_budget_s < PLANNED_TURN_S
+    assert 1 / settings.min_request_interval_s <= RATE_LIMIT_PER_S
+
+
+def test_from_env_defaults_match_dataclass_defaults() -> None:
+    from_env = Settings.from_env({"DATS_API_URL": "u", "DATS_API_TOKEN": "t"})
+    assert from_env == Settings(base_url="u", token="t")

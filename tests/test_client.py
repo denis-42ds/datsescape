@@ -37,7 +37,7 @@ def test_success_sends_auth_header_and_joins_url(settings: Settings, fake_time: 
     assert client.post("/api/x", {"a": 1}) == {"ok": True}
     call = session.calls[0]
     assert call["url"] == "https://game.example/api/x"
-    assert call["headers"]["X-API-Key"] == "secret-token"
+    assert call["headers"]["X-Auth-Token"] == "secret-token"
     assert call["json"] == {"a": 1}
     assert call["timeout"] == settings.timeout_s
 
@@ -52,8 +52,14 @@ def test_retries_5xx_with_backoff_then_succeeds(settings: Settings, fake_time: F
 
 
 def test_retry_after_header_is_honored(settings: Settings, fake_time: FakeTime) -> None:
+    roomy = Settings(
+        base_url=settings.base_url,
+        token=settings.token,
+        retry_budget_s=5.0,
+        min_request_interval_s=0.0,
+    )
     client, _ = make_client(
-        settings,
+        roomy,
         fake_time,
         [FakeResponse(429, text="slow", headers={"Retry-After": "1.5"}), FakeResponse(200, {})],
     )
