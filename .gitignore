@@ -6,3 +6,4 @@ __pycache__/
 recordings/
 *.jsonl
 client.egg-info/
+STATE.md

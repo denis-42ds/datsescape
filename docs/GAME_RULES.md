@@ -1,18 +1,239 @@
-# DatsEscape game rules
+# GAME_RULES: DatsEscape
 
-Status: EMPTY. Fill from the official DatsEscape docs (published ~1 hour before the start).
-The DatsBlack docs are a format sample only; do not copy their mechanics.
+Source: official `DatsEscape.md` (docs release of 2026-12-12). This file wins over every other source
+except the live game server: the docs say that on any mismatch the server behavior has priority, and
+organizers may change rules, balance and world state during the competition (watch the news channel).
+Marker `(!)` below is the docs' own marker for rules that can make a command behave unexpectedly.
 
-## Facts from the docs
+## Facts
 
-- (none yet)
+### Servers and access
+
+- Test server: `https://games-test.datsteam.dev`. Prod server: `https://games.datsteam.dev`.
+- Swagger: `https://games.datsteam.dev/static/ratrace/docs/openapi/` (does NOT contain `/api/rounds`).
+- Stats: `https://gamethon.datsteam.dev/datsescape/stats`. Bug reports: "Support" topic, tag `@DatsHackathonsBot`.
+- Auth: header `X-Auth-Token: <team token>` on every request. Missing token gives HTTP 400
+  `{"error":"token is required","errCode":1}`.
+- Rate limit: **3 requests per second per token** (not per IP). The docs suggest plain HTTP instead of HTTPS
+  to save connection setup time.
+- Multi-accounting is forbidden (disqualification).
+
+### Rounds and turns
+
+- Finals: about 3 hours total, 20 minutes per round, 5-minute technical breaks. Test rounds do not count.
+- Planned turn length: **1.5 s** (may change after test rounds).
+- Round length: **900 turns** (may change after test rounds).
+- Each round starts on a new map with score 0. The squad appears on the **first arena request**.
+- One `POST /api/move` per turn carries commands for all mice. A mouse without a command waits in place.
+- `GET /api/rounds` (undocumented in Swagger): returns `eventId`, server `now` (UTC), and `rounds[]` with
+  `name`, `status` (`active` / `finished`), `startAt`, `endAt`, `duration` (seconds), `repeat`.
+  Use the domain that matches the round type (test vs final).
+
+### Map and vision
+
+- Round labyrinth. Exit (evacuation teleport) is in the **center**; start zones are along the **edge**.
+  Two ring corridors: near the outer border and at about half the radius.
+- You can leave a start zone, but cannot enter any start zone from outside.
+- Traps are never placed in spawns or within roughly 19 cells of them toward the center.
+- Vision: **180° sector** in front of the mouse, unlimited range, includes cells directly to the sides.
+  Nearest walls and other mice block the view behind them.
+- If a mouse is at a wall edge and faces parallel to it, vision also includes the view from the cell one step ahead.
+- (!) Squad vision is merged by the server. Intermediate path points do not reveal the map.
+- (!) For a visible enemy: position, head direction, exact HP and cargo, equipment, last 4 route cells, effects
+  and timers are known. API reports which of your mice see it (`seenBy`). Out of sight, data stops updating.
+
+### Squad and sortie
+
+- 5 mice spawn together. Each: 100 HP, head up, empty cargo and slots.
+- Spawn grace: first **10 turns** after appearing in the start zone are free. From turn 11, each mouse still in the
+  start zone loses **10% of max HP at the start of every turn**.
+- After leaving the start zone a mouse is **immune to rival attacks** for 5 turns or until it first attacks, whichever
+  is earlier.
+- Evacuation: a mouse hands in its coins and leaves the map; remaining cheese and equipment vanish.
+- Death: everything carried and worn drops into a **bag** on the death cell; any mouse can pick it up.
+  Bag contents are hidden from others.
+- Recall: if at the start of a turn **at most 2** of your mice remain on the map, you may recall all of them.
+  They skip actions and are removed. A penalty applies (counted as lost, see scoring).
+- Next sortie: when none of your mice are on the map, the whole squad waits **5 turns** and respawns together in a
+  random suitable start zone. If there is no room, the server retries every turn.
+
+### Actions per mouse (one per turn)
+
+Wait, turn in place, heal, normal move, attack dash. Loot pickup is automatic. Equipment swap can be given in the
+same turn.
+
+- **Normal move**: up to **5 steps** (arena `speed`, includes boots). Each step is a side-adjacent cell. Turning,
+  moving backward and stepping into unseen cells is allowed. Head turns along the last executed step. Empty path:
+  stay and keep direction.
+- Diagonal step, gap or too long path makes the whole mouse command **invalid**. A valid path is truncated before a
+  wall, the border or a spawn entrance. An active stationary trap truncates the path to its cell and triggers only if
+  the mouse really reached it.
+- Passing through allies and enemies is allowed. End-cell conflicts: shortest remaining path wins, others are
+  shortened by one step; ties make all contenders lose a step; repeated simultaneously until end cells differ.
+  A standing mouse keeps its cell.
+- **Turn in place**: `facing` in `up/down/left/right`, no path.
+- **Heal**: `heal = N` pieces of cheese (1..carried). Each restores **50 HP** (capped at max). If HP is not full, all N
+  are spent even if fewer would do. At full HP nothing is spent and the action is skipped.
+- **Attack dash**: base range **8 cells**, **11 with 1 cheese** (`boost: true`). Boots add +2.
+  Target must be **in the mouse's field of view at the start of the turn**. Path = route to the cell from which the
+  target is directly in front of the head, then the target's cell as the last entry (the mouse does not enter it).
+  If the target is already directly ahead, `path` is just the target cell.
+  The target cell does not count toward range. Head direction after a dash stays as at the start of the dash.
+  Cooldown: **4 turns** (dash on turn N, next on N+4), applies to dashes without movement too.
+  (!) If the hit fails or the dash is interrupted by a hatch or teleport, spent cheese is NOT refunded and the cooldown
+  still runs, even if the trap fired before the first step.
+- **Damage** depends on the hit side relative to the target's head: front **20**, side **30**, back **50**.
+  A hit always lands if all conditions hold, unless absorbed by armor. Hits are simultaneous, so mutual kills are possible.
+- **Recall**: `recall: true`.
+
+### Turn processing order (server)
+
+1. Active traps trigger on mice standing on them.
+2. Start-zone delay damage.
+3. Turn-in-place and heal.
+4. All attack dashes execute, traps on their paths fire.
+5. All strikes land simultaneously.
+6. Recall of surviving mice that requested it.
+7. Normal moves execute; trap effects on paths, then rolling-ball damage.
+8. Survivors pick up loot on end cells and hand in coins at the exit. Server ends sorties, applies penalties,
+   respawns squads, updates timers, replenishes resources.
+
+(!) Turning in place can change which side gets hit. A normal move cannot dodge a strike in the same turn, because moves
+run after strikes.
+
+### Loot and equipment
+
+- Pickup only from the **end cell** of a route. Equipment fills its slot automatically.
+- Default capacity: **5 coins, 2 cheese** per mouse.
+- Equipment: **Cap** fully absorbs one trap hit, then breaks. **Armor** fully absorbs one rival strike, then breaks.
+  **Boots** +2 steps for normal move and dash. **Belt** +2 capacity for coins and cheese.
+
+### Traps
+
+- Stationary traps (hatch, teleport) are hidden until triggered. Triggers appear in the log / `trapEvents`.
+- After a trigger on turn N a trap is disabled for everyone for the rest of N and five more full turns. Active again at
+  the start of **N+6**. If a mouse stands on it at that moment, the effect applies.
+- **Hatch**: interrupts move and attack, deals 50% of max HP.
+- **Teleport**: interrupts move and attack, moves the mouse to a random free passable cell within radius 10.
+- **Rolling ball**: visible in vision, rolls wall to wall at **6 cells/turn**, deals 75% of max HP on collision.
+  Any crossing of mouse and ball paths within one turn counts as a collision.
+
+### Scoring
+
+- Evacuation: **+1 per evacuated mouse**, **+15 per coin** carried out. Everything else is destroyed.
+  Evacuation requires entering the special teleport at the map center. After the last mouse evacuates, a new set
+  spawns at a random start zone.
+- Combat: +1 to the team with the **single largest total damage** to a mouse in the lethal strike phase (damage after
+  protection). On a tie at the maximum, or death from a trap, nobody scores.
+- Loss penalty, each time the team's last mouse leaves the map: `ceil(S * 0.005 * L)`, where S is the round score after
+  this turn's gains and L is the number of dead and recalled mice in this sortie. Example: S=105, L=3 gives 2, left 103.
+- Round end: the last turn is processed fully. Uncarried coins burn. In an unfinished sortie only already dead or recalled
+  mice are penalized; living mice are not counted as losses.
+- Placement by descending score. Tournament points by table (1st: 150, 2nd: 114, 3rd: 89, 4th: 69, 5th: 58, 6th: 50,
+  7th: 44, 8th: 43, then -1 per place down to 3 points for 48th, 2 for 49th, **0 for 50th and below**).
+  **0 game score gives 0 tournament points** regardless of place.
+- Round tie-breakers, in order: more rival mice killed, fewer own mice lost, smaller total distance walked.
+- Final winner: highest sum of tournament points over final rounds. Ties: the same three criteria summed over all
+  final rounds.
+- "Active participant": team whose mice walked more than **500 cells** in a round, in half (rounded up) of the final
+  rounds.
+- Achievements (prizes): "Running in circles" (longest distance on the first ring by one mouse in one sortie, final
+  round 1), "Lucky one" (finish exactly 77th, final round 2), "One more, one less" (most mice killed by balls, final
+  round 3).
+
+### API
+
+All requests carry `X-Auth-Token`. Flow per turn: `GET /api/arena`, then one `POST /api/move`; `GET /api/logs` for details.
+
+- `GET /api/arena`: no params. Fields known from the docs:
+  - `roundId` (string, changes with a new map), `turnNo`, `nextTurnIn` (seconds to the next turn).
+  - `mice[]`: `id`, `position [x,y]`, `facing`, `speed`, `hp`, `pocket` (coins, cheese), `equipment`.
+  - `enemy[]`: visible rivals with `id`, `seenBy` (ids of your mice that see it) and the visible data above.
+  - `cells` (visible passable cells), `walls`, `coins` and `cheese` (one `[x,y]` per item on the ground), `bags`
+    (loot bags and any equipment on the ground; far away only `position`, contents visible when your mouse stands on it),
+    `traps` (rolling balls only).
+  - `moves[]` (results of the previous turn): `mouseId`, `requested`, `steps`, `completed`, `reason`
+    (e.g. `wall`, `invalid`), `position`. Also `trapEvents`.
+  - Empty lists may be absent in JSON. Missing `enemy`, `moves`, `trapEvents` means empty array.
+- `POST /api/move` (`Content-Type: application/json`): body `{"roundId", "turnNo", "mice":[...]}`.
+  - Use `roundId` and `turnNo` from the arena just fetched. A different round or `turnNo + 1` is rejected.
+  - Per mouse: `id` plus one of: `path` (normal move), `facing` (turn), `heal` (int), dash (`target` = `enemy[].id`,
+    `path` ending in the target cell, optional `boost: true`), `recall: true`.
+  - HTTP 200 means accepted, not executed. Success body example: `{"code":0,"errors":[]}`.
+    HTTP 400 has the same schema with `code` (number) and `errors` (array of strings).
+    If the turn is stale, re-fetch the arena and recompute.
+- `GET /api/logs`: array of `{time, message}`; `[]` when empty. Example message:
+  `mouse <uuid> move truncated at [703 819]: wall (0/1 steps)`. Useful to explain `reason: "invalid"`.
+- `GET /api/rounds`: see "Rounds and turns".
 
 ## Unclear points
 
-- (none yet)
+1. **Timing vs round length.** 900 turns x 1.5 s = 1350 s, but a round `duration` is 1200 s (example test round) and the
+   finals plan says 20 min per round. Either the turn is shorter in practice or the round ends earlier.
+2. **Axis orientation.** `facing` is `up/down/left/right`; the docs only show `+X` examples. Mapping of `up/down` to
+   `-Y` / `+Y` is not stated. The initial head direction is "up".
+3. **Dash path vs head direction.** "The last step must match the head direction" and "head stays as at dash start"
+   read ambiguously: is the head compared at the start of the turn, or after the dash path steps? Does a dash require
+   the target to be directly ahead only at the final cell?
+4. **Where `recall` lives.** The docs say "pass `recall: true`" without saying whether it is per mouse or top level
+   (it removes all mice, so likely top level or on any mouse). Penalty size for recall is only implied by the loss formula.
+5. **Idempotency of `POST /api/move`.** Not stated whether a second POST in the same turn overwrites or is rejected,
+   or what happens to a POST that arrives after the turn changed (400 vs silently dropped).
+6. **Combined fields.** Not stated whether `path` can be combined with `facing`, `heal`, or equipment swap in the same
+   mouse command. How an equipment swap is expressed in the request is not described at all.
+7. **Field shapes** not shown in the docs: `pocket`, `equipment`, `bags` (open contents), `enemy[]` full structure, `traps`
+   (ball position/direction/velocity), `trapEvents`, `cells`/`walls` encoding (flat `[x,y]` list per docs), map size,
+   exit cell and start-zone coordinates, max HP, effect/timer fields. Swagger probably covers part of this.
+8. **Exit mechanics.** Which exact cell is the evacuation teleport, whether it is visible from afar, whether a path
+   must end exactly on it, and whether mice are immune or blocked there.
+9. **Request counting.** Whether `GET /api/logs` and `GET /api/rounds` count against the 3 req/s limit (assume yes),
+   and the response to exceeding it (HTTP 429 with `Retry-After`?).
+10. **Spawn timing.** Whether the squad appears only after the first arena request of a round, and what `turnNo` and
+    `roundId` look like before and between rounds (during breaks).
+11. **"Active participant" consequences.** The docs define it but do not say what being (in)active gives or costs.
+    Also unclear whether 500 cells is a team total or per mouse.
+12. **Equipment on ground.** Whether picking up equipment replaces a worn item of the same slot automatically, and what
+    happens to the replaced item (dropped? destroyed?).
+13. **Death and ties of `seenBy`.** Whether dash eligibility uses `seenBy` at the start of the turn only (docs say so).
 
-## Assumptions to verify against the server
+## Assumptions to verify
 
-- Auth header name (current default X-API-Key is UNVERIFIED).
-- Tick length and how to sync with the server tick.
-- Rate limits.
+Each row: assumption, then a server request or measurement that checks it. Do all of this on the test server first.
+
+| # | Assumption | How to verify |
+|---|------------|---------------|
+| A1 | Auth header is `X-Auth-Token` (confirmed by docs, replaces the old `X-API-Key` guess) | `GET /api/rounds` with the token, expect 200; without it expect 400 `errCode 1` |
+| A2 | The same token works on test and prod | Same call against both domains |
+| A3 | Plain `http://` works and is faster | Time 20 calls over `http` and `https`, compare |
+| A4 | Tick is 1.5 s and `nextTurnIn` counts down to the next turn | Poll `GET /api/arena` a few times, log `turnNo` and `nextTurnIn`, record with `DATS_RECORD_PATH` |
+| A5 | Rate-limit overflow returns 429 | Short burst of 5 quick GETs; record status and headers (`Retry-After`) |
+| A6 | `up` means `-Y` (or `+Y`) | Send `facing: "up"` for one mouse; compare `facing` in the next arena; then move one step and compare coordinates |
+| A7 | A repeated POST in one turn overwrites the earlier one | Send two different moves for one mouse in one turn; see which one appears in `moves[]` |
+| A8 | A late or stale POST returns HTTP 400 with an explanatory `errors` entry | Send a POST with `turnNo - 1`; record the body |
+| A9 | Empty `mice: []` is accepted (everybody waits) | POST with an empty list |
+| A10 | `recall` is accepted at top level / per mouse | Try both forms when at most 2 mice remain (test round only) |
+| A11 | Move command schema allows `facing` and `path` together | Send both for one mouse; read `errors` |
+| A12 | Round length matches `900 turns` | Watch `turnNo` at the end of a test round vs `endAt` from `/api/rounds` |
+| A13 | Equipment swap request format | Look in Swagger (`/openapi/`) for a field next to `path`; not in the docs |
+| A14 | Whether 500+ cells per round is cheap to satisfy | Count total path length in the recorded run |
+
+## Numbers at a glance
+
+| Item | Value |
+|------|-------|
+| Squad | 5 mice, 100 HP each |
+| Turn / round (planned) | 1.5 s / 900 turns |
+| Request limit | 3 per second per token |
+| Normal move | 5 steps (+2 with boots) |
+| Dash | range 8 (11 with cheese, +2 boots), cooldown 4 turns |
+| Damage | front 20, side 30, back 50 |
+| Heal | 50 HP per cheese |
+| Capacity | 5 coins, 2 cheese (+2 each with belt) |
+| Start zone grace | 10 turns, then 10% max HP per turn |
+| Post-exit immunity | 5 turns or until first attack |
+| Respawn delay | 5 turns |
+| Trap cooldown | active again at N+6 |
+| Hatch / ball | 50% / 75% of max HP |
+| Teleport radius | 10 |
+| Ball speed | 6 cells per turn |
+| Score | +15 per coin, +1 per evacuated mouse, +1 per kill, loss penalty ceil(S*0.005*L) |
