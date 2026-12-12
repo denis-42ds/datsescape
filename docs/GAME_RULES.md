@@ -64,7 +64,7 @@ Marker `(!)` below is the docs' own marker for rules that can make a command beh
 Wait, turn in place, heal, normal move, attack dash. Loot pickup is automatic. Equipment swap can be given in the
 same turn.
 
-- **Normal move**: up to **5 steps** (arena `speed`, includes boots). Each step is a side-adjacent cell. Turning,
+- **Normal move**: up to **8 steps** (news of 2026-12-12: raised from 5; docs text says 5; arena `speed`, includes boots). Each step is a side-adjacent cell. Turning,
   moving backward and stepping into unseen cells is allowed. Head turns along the last executed step. Empty path:
   stay and keep direction.
 - Diagonal step, gap or too long path makes the whole mouse command **invalid**. A valid path is truncated before a
@@ -76,7 +76,8 @@ same turn.
 - **Turn in place**: `facing` in `up/down/left/right`, no path.
 - **Heal**: `heal = N` pieces of cheese (1..carried). Each restores **50 HP** (capped at max). If HP is not full, all N
   are spent even if fewer would do. At full HP nothing is spent and the action is skipped.
-- **Attack dash**: base range **8 cells**, **11 with 1 cheese** (`boost: true`). Boots add +2.
+- **Attack dash**: base range **11 cells** (news of 2026-12-12: raised from 8; docs text says 8, and 11 with 1 cheese;
+  the boosted range after the change is not announced; `boost: true`). Boots add +2.
   Target must be **in the mouse's field of view at the start of the turn**. Path = route to the cell from which the
   target is directly in front of the head, then the target's cell as the last entry (the mouse does not enter it).
   If the target is already directly ahead, `path` is just the target cell.
@@ -118,6 +119,7 @@ run after strikes.
 - **Hatch**: interrupts move and attack, deals 50% of max HP.
 - **Teleport**: interrupts move and attack, moves the mouse to a random free passable cell within radius 10.
 - **Rolling ball**: visible in vision, rolls wall to wall at **6 cells/turn**, deals 75% of max HP on collision.
+  No other trap lies anywhere along a ball's path (news of 2026-12-12).
   Any crossing of mouse and ball paths within one turn counts as a collision.
 
 ### Scoring
@@ -216,6 +218,9 @@ Error shapes: HTTP 400 is either `{"code": int, "errors": [str]}` (game) or `{"e
 - Log texts seen: `took 10 spawn damage for overstaying (HP n)`, `mouse <id> died at [x y]`,
   `no mice left in the maze - the squad respawns in 5 turn(s)`, `respawned 7 in respawn room N`,
   `was hit in the side, blocked by immunity or the spawn, for 0 from [x y]`.
+- Arena sample (`tests/fixtures/arena_sample.json`): `speed` is 8; `bags`, `coins`, `cheese`, `traps`,
+  `evacuationCells` are omitted when empty; enemy ids are 32-char hex (own mice use UUIDs); enemy entries carry
+  `teamId`, `seenBy`, `walked`; a `moves[]` entry has no `reason` when the action completed.
 - Not reproduced: HTTP 429 (five calls about 0.3 s apart stay under the limit).
 
 ## Unclear points
@@ -242,6 +247,9 @@ Error shapes: HTTP 400 is either `{"code": int, "errors": [str]}` (game) or `{"e
     are picked up only into empty slots. Assume no swap; a dropped or replaced item is not described.
 12. **Logs volume.** "Recent messages" has no stated size or window; a long round may truncate old events.
 13. **Doc vs spec drift.** Docs mention `trapEvents`; spec does not. Organizers may change rules during the game.
+
+14. **Boosted dash range.** The base range became 11, which used to be the boosted value. The new boosted range and
+    the cheese cost (`dash.boostCost`) are not announced; read them off `moves[]` or the news.
 
 ## Assumptions to verify
 
@@ -275,8 +283,8 @@ A14, A15 (A3: http vs https latency was not measured; A5: no 429 seen yet).
 | Squad | 7 mice (news of 2026-12-12), 100 HP each |
 | Turn / round (planned) | 1.5 s / 900 turns |
 | Request limit | 3 per second per token |
-| Normal move | 5 steps (+2 with boots) |
-| Dash | range 8 (11 with cheese, +2 boots), cooldown 4 turns |
+| Normal move | 8 steps (news of 2026-12-12; +2 with boots) |
+| Dash | range 11 (news of 2026-12-12; boosted range unknown, +2 boots), cooldown 4 turns |
 | Damage | front 20, side 30, back 50 |
 | Heal | 50 HP per cheese |
 | Capacity | 5 coins, 2 cheese (+2 each with belt) |
