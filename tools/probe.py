@@ -297,9 +297,12 @@ def cmd_send(ctx: Ctx, args: argparse.Namespace) -> None:
     body = json.loads(args.body)
     arena = arena_result(ctx).body
     body.setdefault("roundId", arena["roundId"])
-    body.setdefault("turnNo", arena["turnNo"])
+    if not args.no_turn:
+        body.setdefault("turnNo", arena["turnNo"])
+    if args.delay > 0:
+        time.sleep(args.delay)
     _post_move(ctx, "POST custom", body)
-    print_state(wait_for_turn_after(ctx, body["turnNo"]))
+    print_state(wait_for_turn_after(ctx, arena["turnNo"]))
 
 
 def cmd_rounds(ctx: Ctx, args: argparse.Namespace) -> None:
@@ -338,6 +341,8 @@ def build_parser() -> argparse.ArgumentParser:
     logs.add_argument("--count", type=int, default=10)
     send = add("send", cmd_send)
     send.add_argument("--body", required=True, help="JSON body for POST /api/move")
+    send.add_argument("--no-turn", action="store_true", help="omit turnNo from the body")
+    send.add_argument("--delay", type=float, default=0.0, help="seconds to wait before the POST")
     return parser
 
 
