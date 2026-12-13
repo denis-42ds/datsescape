@@ -8,7 +8,10 @@ from tools.render import (
     last_round_id,
     load_replay,
     render_html,
+    revisit_share,
     split_sorties,
+    summary_lines,
+    travelled,
     vanished,
 )
 
@@ -109,3 +112,25 @@ def test_payload_sorts_points_by_first_seen_and_html_embeds_it() -> None:
     html = render_html(replay)
     assert "__DATA__" not in html
     assert '"round":"r1"' in html
+
+
+def test_travelled_and_revisit_share() -> None:
+    frames = [
+        _frame(1, ("m", (0, 0))),
+        _frame(2, ("m", (3, 0))),
+        _frame(3, ("m", (0, 0))),
+        _frame(4, ("m", (0, 0))),
+    ]
+    assert travelled(frames, "m") == 6
+    assert revisit_share(frames) == 0.5
+
+
+def test_summary_lists_gone_mice_with_distance_walked() -> None:
+    replay = Replay("r1", (100, 100))
+    replay.frames = [
+        _frame(1, ("abcdefgh1", (1, 1))),
+        _frame(2, ("abcdefgh1", (1, 4))),
+        _frame(3),
+    ]
+    lines = summary_lines(replay)
+    assert any("gone abcdefgh turn 3" in line and "walked 3" in line for line in lines)

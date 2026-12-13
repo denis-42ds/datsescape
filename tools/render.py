@@ -40,6 +40,7 @@ class Frame:
 class Gone:
     """A mouse that was in one frame and absent from the next (died or evacuated)."""
 
+    mouse_id: str
     turn: int
     position: Point
     hp: int
@@ -139,13 +140,55 @@ def idle_share(frames: Sequence[Frame]) -> float:
     return idle / total if total else 0.0
 
 
+def travelled(frames: Sequence[Frame], mouse_id: str) -> int:
+    """Manhattan distance one mouse covered between consecutive frames."""
+    total = 0
+    previous: Point | None = None
+    for frame in frames:
+        for seen_id, position, _ in frame.mice:
+            if seen_id == mouse_id:
+                if previous is not None:
+                    total += manhattan(previous, position)
+                previous = position
+    return total
+
+
+def revisit_share(frames: Sequence[Frame]) -> float:
+    """Share of moves that end on a cell the same mouse has already stood on."""
+    seen: dict[str, set[Point]] = {}
+    last: dict[str, Point] = {}
+    moves = revisits = 0
+    for frame in frames:
+        for mouse_id, position, _ in frame.mice:
+            visited = seen.setdefault(mouse_id, set())
+            if mouse_id in last and last[mouse_id] != position:
+                moves += 1
+                revisits += position in visited
+            visited.add(position)
+            last[mouse_id] = position
+    return revisits / moves if moves else 0.0
+
+
+def _sortie_at(sorties: Sequence[Sequence[Frame]], turn: int) -> Sequence[Frame]:
+    started = [sortie for sortie in sorties if sortie[0].turn <= turn]
+    return started[-1] if started else []
+
+
 def vanished(replay: Replay) -> list[Gone]:
     gone: list[Gone] = []
     for before, after in zip(replay.frames, replay.frames[1:], strict=False):
         alive = {mouse_id for mouse_id, _, _ in after.mice}
         for mouse_id, position, hp in before.mice:
             if mouse_id not in alive:
-                gone.append(Gone(after.turn, position, hp, position in replay.evac))
+                gone.append(
+                    Gone(
+                        mouse_id=mouse_id,
+                        turn=after.turn,
+                        position=position,
+                        hp=hp,
+                        at_exit=position in replay.evac,
+                    )
+                )
     return gone
 
 
@@ -169,6 +212,7 @@ def summary_lines(replay: Replay) -> list[str]:
         lines.append(
             f"  #{number} turns {sortie[0].turn}-{sortie[-1].turn} squad {len(sortie[0].mice)}"
             f" closest to center {closest_to(sortie, center)} idle {idle_share(sortie):.0%}"
+            f" revisits {revisit_share(sortie):.0%}"
         )
     gone = vanished(replay)
     avg_hp = sum(item.hp for item in gone) / len(gone) if gone else 0.0
@@ -176,6 +220,12 @@ def summary_lines(replay: Replay) -> list[str]:
         f"mice gone: {len(gone)} (at exit cells: {sum(i.at_exit for i in gone)}),"
         f" average last seen hp {avg_hp:.0f}"
     )
+    for item in gone[:20]:
+        sortie = _sortie_at(sorties, item.turn)
+        lines.append(
+            f"  gone {item.mouse_id[:8]} turn {item.turn} at {item.position}"
+            f" last hp {item.hp} walked {travelled(sortie, item.mouse_id)}"
+        )
     lines.append(f"overall idle share {idle_share(frames):.0%}")
     return lines
 

@@ -1,9 +1,10 @@
 .env
+*.jsonl
+STATE.md
+logs.txt
 .venv/
 __pycache__/
 .pytest_cache/
 .ruff_cache/
 recordings/
-*.jsonl
 client.egg-info/
-STATE.md
