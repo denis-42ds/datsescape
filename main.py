@@ -10,6 +10,7 @@ from typing import Any, TypeVar
 
 from client.api import GameApi
 from client.config import ConfigError, Settings
+from client.dotenv import load_dotenv
 from client.http import GameClient
 from client.recorder import JsonlRecorder, NullRecorder
 from strategy.greedy import CoinEvacuationStrategy
@@ -83,6 +84,7 @@ def _send_safely(send: Callable[[C], None], commands: C | None, stats: LoopStats
 
 
 def main() -> int:
+    load_dotenv()
     logging.basicConfig(
         level=os.environ.get("DATS_LOG_LEVEL", "INFO"),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
