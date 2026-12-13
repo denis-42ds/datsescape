@@ -2,6 +2,7 @@
 *.jsonl
 STATE.md
 logs.txt
+*.log
 .venv/
 __pycache__/
 .pytest_cache/
