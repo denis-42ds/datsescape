@@ -45,6 +45,7 @@ class Gone:
     position: Point
     hp: int
     at_exit: bool
+    ball_distance: int | None = None
 
 
 @dataclass
@@ -187,6 +188,9 @@ def vanished(replay: Replay) -> list[Gone]:
                         position=position,
                         hp=hp,
                         at_exit=position in replay.evac,
+                        ball_distance=min(
+                            (manhattan(position, ball) for ball in before.balls), default=None
+                        ),
                     )
                 )
     return gone
@@ -222,9 +226,12 @@ def summary_lines(replay: Replay) -> list[str]:
     )
     for item in gone[:20]:
         sortie = _sortie_at(sorties, item.turn)
+        ball = "no ball in view"
+        if item.ball_distance is not None:
+            ball = f"ball {item.ball_distance} away"
         lines.append(
             f"  gone {item.mouse_id[:8]} turn {item.turn} at {item.position}"
-            f" last hp {item.hp} walked {travelled(sortie, item.mouse_id)}"
+            f" last hp {item.hp} walked {travelled(sortie, item.mouse_id)} {ball}"
         )
     lines.append(f"overall idle share {idle_share(frames):.0%}")
     return lines
