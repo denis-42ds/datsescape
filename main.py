@@ -1,18 +1,21 @@
-"""Game loop: fetch state -> decide -> send commands, paced by the tick length."""
+"""Game loop: fetch state -> decide -> send commands, locked to the server's turn clock."""
 
 import logging
 import os
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass
-from typing import Any, TypeVar
+from typing import TypeVar
 
 from client.api import GameApi
 from client.config import ConfigError, Settings
 from client.dotenv import load_dotenv
-from client.http import GameClient
+from client.http import ApiError, GameClient
+from client.pacing import TurnPacer
 from client.recorder import JsonlRecorder, NullRecorder
+from client.responses import CommandRejectedError
+from models.base import ParseError
 from strategy.greedy import CoinEvacuationStrategy
 
 log = logging.getLogger("bot")
@@ -20,67 +23,136 @@ log = logging.getLogger("bot")
 S = TypeVar("S")
 C = TypeVar("C")
 
+RETRY_PAUSE_S = 0.2  # sleep between attempts until the turn clock is known
+
 
 @dataclass
 class LoopStats:
     ticks: int = 0
     errors: int = 0
     slow_ticks: int = 0
+    late_skips: int = 0
+    rejected: int = 0
+    repeated_turns: int = 0
 
 
 def run_loop(
     fetch_state: Callable[[], S],
     decide: Callable[[S], C | None],
-    send: Callable[[C], None],
+    send: Callable[[C], object],
     *,
+    timing: Callable[[S], tuple[Hashable, float]],
+    pacer: TurnPacer,
     tick_seconds: float,
     max_ticks: int | None = None,
     fallback: Callable[[], C | None] = lambda: None,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
+    stats: LoopStats | None = None,
 ) -> LoopStats:
-    """Run ticks until `max_ticks` (or forever). Never dies on a failing tick."""
-    stats = LoopStats()
+    """Act once per server turn; never dies on a failing tick.
+
+    `timing(state)` returns (turn key, seconds until the next turn). The state is fetched
+    right after a turn starts, and a command is sent only if it can still land before the
+    turn ends, because a late command is rejected as stale.
+    """
+    stats = stats if stats is not None else LoopStats()
+    last_turn: Hashable | None = None
     while max_ticks is None or stats.ticks < max_ticks:
         started = clock()
-        commands = _decide_safely(fetch_state, decide, fallback, stats)
-        _send_safely(send, commands, stats)
-        elapsed = clock() - started
-        if elapsed > tick_seconds:
-            stats.slow_ticks += 1
-            log.warning("tick took %.3fs, budget is %.3fs", elapsed, tick_seconds)
-        else:
-            sleep(tick_seconds - elapsed)
+        state = _fetch_safely(fetch_state, stats)
+        if state is not None:
+            turn, next_turn_in = timing(state)
+            pacer.observe(next_turn_in, started, clock())
+            if turn == last_turn:
+                stats.repeated_turns += 1
+            else:
+                last_turn = turn
+                _act(state, decide, send, fallback, pacer, stats, clock)
+                elapsed = clock() - started
+                log.debug("turn %s handled in %.0f ms", turn, elapsed * 1000)
+                if elapsed > tick_seconds:
+                    stats.slow_ticks += 1
+                    log.warning(
+                        "tick overran the turn: %.3fs, turn is %.3fs", elapsed, tick_seconds
+                    )
         stats.ticks += 1
+        sleep(pacer.delay_to_next_turn(RETRY_PAUSE_S))
     return stats
 
 
-def _decide_safely(
-    fetch_state: Callable[[], S],
+def _fetch_safely(fetch_state: Callable[[], S], stats: LoopStats) -> S | None:
+    try:
+        return fetch_state()
+    except NotImplementedError:
+        raise
+    except (ApiError, ParseError) as exc:
+        stats.errors += 1
+        log.warning("fetch failed: %s", exc)
+    except Exception:
+        stats.errors += 1
+        log.exception("fetch failed unexpectedly")
+    return None
+
+
+def _act(
+    state: S,
     decide: Callable[[S], C | None],
+    send: Callable[[C], object],
+    fallback: Callable[[], C | None],
+    pacer: TurnPacer,
+    stats: LoopStats,
+    clock: Callable[[], float],
+) -> None:
+    commands = _decide_safely(decide, state, fallback, stats)
+    if commands is None:
+        return
+    if not pacer.can_send():
+        stats.late_skips += 1
+        log.warning(
+            "skipping send: %.2fs left in the turn, a send takes about %.2fs",
+            pacer.time_left() or 0.0,
+            pacer.send_latency_s,
+        )
+        return
+    sent_at = clock()
+    if _send_safely(send, commands, stats):
+        pacer.record_send(clock() - sent_at)
+
+
+def _decide_safely(
+    decide: Callable[[S], C | None],
+    state: S,
     fallback: Callable[[], C | None],
     stats: LoopStats,
 ) -> C | None:
     try:
-        return decide(fetch_state())
+        return decide(state)
     except NotImplementedError:
         raise
     except Exception:
         stats.errors += 1
-        log.exception("fetch/decide failed, using fallback commands")
+        log.exception("decide failed, using fallback commands")
         return fallback()
 
 
-def _send_safely(send: Callable[[C], None], commands: C | None, stats: LoopStats) -> None:
-    if commands is None:
-        return
+def _send_safely(send: Callable[[C], object], commands: C, stats: LoopStats) -> bool:
     try:
         send(commands)
     except NotImplementedError:
         raise
+    except CommandRejectedError as exc:
+        stats.rejected += 1
+        log.warning("move rejected: %s", exc)
+    except ApiError as exc:
+        stats.errors += 1
+        log.warning("send failed: %s", exc)
     except Exception:
         stats.errors += 1
-        log.exception("sending commands failed")
+        log.exception("send failed unexpectedly")
+    else:
+        return True
+    return False
 
 
 def main() -> int:
@@ -100,15 +172,25 @@ def main() -> int:
 
     recorder = JsonlRecorder(settings.record_path) if settings.record_path else NullRecorder()
     api = GameApi(GameClient(settings, recorder=recorder))
-    strategy: CoinEvacuationStrategy = CoinEvacuationStrategy()
-    send: Callable[[Any], None] = api.send_commands
+    strategy = CoinEvacuationStrategy()
+    stats = LoopStats()
     try:
-        run_loop(api.fetch_state, strategy.decide, send, tick_seconds=settings.tick_seconds)
+        run_loop(
+            api.fetch_state,
+            strategy.decide,
+            api.send_commands,
+            timing=lambda state: ((state.round_id, state.turn_no), state.next_turn_in),
+            pacer=TurnPacer(),
+            tick_seconds=settings.tick_seconds,
+            stats=stats,
+        )
     except KeyboardInterrupt:
         log.info("stopped by user")
     except NotImplementedError as exc:
         log.error("not wired yet: %s", exc)
         return 3
+    finally:
+        log.info("loop stats: %s", stats)
     return 0
 
 
