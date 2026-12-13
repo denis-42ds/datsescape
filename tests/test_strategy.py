@@ -115,11 +115,14 @@ def test_path_is_limited_by_mouse_speed() -> None:
     assert result["mice"][0]["path"] == [[2, 1], [3, 1]]
 
 
-def test_does_not_send_empty_commands() -> None:
+def test_explores_when_no_coins_are_visible() -> None:
     mouse = make_mouse("mouse-1", (1, 1))
     arena = make_arena((mouse,), {(1, 1)})
 
-    assert CoinEvacuationStrategy().decide(arena) is None
+    result = CoinEvacuationStrategy().decide(arena)
+
+    assert result is not None
+    assert result["mice"] == [{"id": "mouse-1", "facing": "down"}]
 
 
 def test_does_not_send_commands_without_mice() -> None:
@@ -142,4 +145,37 @@ def test_mice_reserve_different_target_cells() -> None:
     result = CoinEvacuationStrategy().decide(arena)
 
     assert result is not None
-    assert result["mice"] == [{"id": "mouse-1", "path": [[2, 1]]}]
+    assert result["mice"] == [
+        {"id": "mouse-1", "path": [[2, 1]]},
+        {"id": "mouse-2", "facing": "down"},
+    ]
+
+
+def test_explores_toward_center_when_no_coins_are_visible() -> None:
+    mouse = make_mouse("mouse-1", (1, 1), speed=3)
+    arena = make_arena(
+        (mouse,),
+        {(1, 1), (2, 1), (3, 1)},
+    )
+
+    result = CoinEvacuationStrategy().decide(arena)
+
+    assert result is not None
+    assert result["mice"][0]["path"] == [[2, 1], [3, 1]]
+
+
+def test_does_not_explore_away_from_center() -> None:
+    mouse = make_mouse("mouse-1", (5, 5))
+    arena = make_arena((mouse,), {(5, 5)})
+
+    assert CoinEvacuationStrategy().decide(arena) is None
+
+
+def test_turns_clockwise_when_mouse_reaches_frontier() -> None:
+    mouse = make_mouse("mouse-1", (1, 1))
+    arena = make_arena((mouse,), {(1, 1)})
+
+    result = CoinEvacuationStrategy().decide(arena)
+
+    assert result is not None
+    assert result["mice"] == [{"id": "mouse-1", "facing": "down"}]

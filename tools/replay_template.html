@@ -1,0 +1,185 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>DatsEscape replay</title>
+<style>
+  body { margin: 0; background: #111; color: #ddd; font: 13px system-ui, sans-serif;
+         display: flex; flex-direction: column; height: 100vh; }
+  #bar { padding: 6px 10px; display: flex; gap: 12px; align-items: center;
+         flex-wrap: wrap; background: #1b1b1b; }
+  #bar input[type=range] { flex: 1; min-width: 240px; }
+  #view { flex: 1; min-height: 0; }
+  canvas { display: block; width: 100%; height: 100%; }
+</style>
+<div id="bar">
+  <button id="play">play</button>
+  <select id="speed">
+    <option value="1">1x</option>
+    <option value="4" selected>4x</option>
+    <option value="16">16x</option>
+  </select>
+  <input id="slider" type="range" min="0" value="0">
+  <span id="info"></span>
+  <label><input type="checkbox" id="follow">follow squad</label>
+  <label><input type="checkbox" id="trails" checked>trails</label>
+  <label><input type="checkbox" id="map" checked>map</label>
+  <label><input type="checkbox" id="marks" checked>traps and deaths</label>
+</div>
+<div id="view"><canvas id="c"></canvas></div>
+<script>
+const D = __DATA__;
+const F = D.frames;
+const cv = document.getElementById("c");
+const ctx = cv.getContext("2d");
+const slider = document.getElementById("slider");
+const info = document.getElementById("info");
+const opt = (id) => document.getElementById(id);
+const COLORS = ["#4cc9f0", "#f72585", "#ffd166", "#80ed99", "#b5179e", "#4895ef", "#ff9f1c"];
+let i = 0, s = 1, ox = 0, oy = 0, timer = null, drag = null;
+slider.max = Math.max(F.length - 1, 0);
+
+function fit() {
+  const r = cv.parentElement.getBoundingClientRect();
+  cv.width = r.width;
+  cv.height = r.height;
+  s = Math.min(cv.width / D.size[0], cv.height / D.size[1]);
+  ox = 0;
+  oy = 0;
+  draw();
+}
+
+function layer(points, color, t) {
+  ctx.fillStyle = color;
+  for (const p of points) {
+    if (p[2] > t) break;
+    ctx.fillRect(p[0], p[1], 1, 1);
+  }
+}
+
+function cross(x, y, size) {
+  ctx.beginPath();
+  ctx.moveTo(x - size, y - size);
+  ctx.lineTo(x + size, y + size);
+  ctx.moveTo(x + size, y - size);
+  ctx.lineTo(x - size, y + size);
+  ctx.stroke();
+}
+
+function dot(x, y, size) {
+  ctx.fillRect(x + 0.5 - size / 2, y + 0.5 - size / 2, size, size);
+}
+
+function draw() {
+  if (!F.length) return;
+  const t = F[i][0];
+  const mice = F[i][1];
+  if (opt("follow").checked && mice.length) {
+    const mx = mice.reduce((a, m) => a + m[1], 0) / mice.length;
+    const my = mice.reduce((a, m) => a + m[2], 0) / mice.length;
+    ox = cv.width / 2 - mx * s;
+    oy = cv.height / 2 - my * s;
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = "#0b0b0b";
+  ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.setTransform(s, 0, 0, s, ox, oy);
+  ctx.fillStyle = "#171717";
+  ctx.fillRect(0, 0, D.size[0], D.size[1]);
+  if (opt("map").checked) {
+    layer(D.cells, "#3b3b3b", t);
+    layer(D.walls, "#a0a0a0", t);
+  }
+  layer(D.evac, "#2ecc71", t);
+  const px = Math.max(1, 3 / s);
+  ctx.lineWidth = Math.max(1, 1 / s);
+  if (opt("trails").checked) {
+    ctx.globalAlpha = 0.4;
+    for (let k = Math.max(0, i - 40); k < i; k++) {
+      const before = new Map(F[k][1].map((m) => [m[0], m]));
+      for (const m of F[k + 1][1]) {
+        const p = before.get(m[0]);
+        if (!p) continue;
+        ctx.strokeStyle = COLORS[m[0] % COLORS.length];
+        ctx.beginPath();
+        ctx.moveTo(p[1] + 0.5, p[2] + 0.5);
+        ctx.lineTo(m[1] + 0.5, m[2] + 0.5);
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+  if (opt("marks").checked) {
+    for (const e of D.events) {
+      if (e[0] > t) break;
+      ctx.strokeStyle = e[1] === "teleport" ? "#4cc9f0" : "#ffd166";
+      cross(e[2] + 0.5, e[3] + 0.5, px);
+    }
+    ctx.strokeStyle = "#ff3b30";
+    for (const d of D.deaths) {
+      if (d[0] > t) break;
+      cross(d[1] + 0.5, d[2] + 0.5, px * 1.5);
+    }
+  }
+  ctx.fillStyle = "#ff9f1c";
+  for (const b of F[i][3]) dot(b[0], b[1], px * 1.5);
+  ctx.fillStyle = "#e63946";
+  for (const e of F[i][2]) dot(e[0], e[1], px * 1.3);
+  for (const m of mice) {
+    ctx.fillStyle = COLORS[m[0] % COLORS.length];
+    dot(m[1], m[2], px * 1.3);
+  }
+  const hp = mice.length ? Math.min(...mice.map((m) => m[3])) : "-";
+  info.textContent = `turn ${t} | frame ${i + 1}/${F.length} | mice ${mice.length}` +
+    ` (min hp ${hp}) | enemies ${F[i][2].length} | balls ${F[i][3].length}`;
+}
+
+function setFrame(n) {
+  i = Math.max(0, Math.min(F.length - 1, n));
+  slider.value = i;
+  draw();
+}
+
+function stop() {
+  clearInterval(timer);
+  timer = null;
+  opt("play").textContent = "play";
+}
+
+function toggle() {
+  if (timer) return stop();
+  opt("play").textContent = "pause";
+  timer = setInterval(() => {
+    if (i >= F.length - 1) return stop();
+    setFrame(i + Number(opt("speed").value));
+  }, 60);
+}
+
+slider.oninput = () => setFrame(Number(slider.value));
+opt("play").onclick = toggle;
+for (const id of ["follow", "trails", "map", "marks"]) opt(id).onchange = draw;
+cv.onwheel = (e) => {
+  e.preventDefault();
+  const f = e.deltaY < 0 ? 1.25 : 0.8;
+  const r = cv.getBoundingClientRect();
+  const mx = e.clientX - r.left;
+  const my = e.clientY - r.top;
+  ox = mx - (mx - ox) * f;
+  oy = my - (my - oy) * f;
+  s *= f;
+  draw();
+};
+cv.onmousedown = (e) => { drag = [e.clientX - ox, e.clientY - oy]; };
+window.onmouseup = () => { drag = null; };
+window.onmousemove = (e) => {
+  if (!drag) return;
+  ox = e.clientX - drag[0];
+  oy = e.clientY - drag[1];
+  draw();
+};
+window.onkeydown = (e) => {
+  if (e.key === "ArrowRight") setFrame(i + 1);
+  else if (e.key === "ArrowLeft") setFrame(i - 1);
+  else if (e.key === " ") { e.preventDefault(); toggle(); }
+};
+window.onresize = fit;
+fit();
+</script>

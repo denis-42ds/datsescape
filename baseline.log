@@ -1,0 +1,127 @@
+2026-12-13 06:13:41,630 ERROR bot: sending commands failed
+Traceback (most recent call last):
+  File "/home/denis/Documents/projects/datsteam_dir/datsescape/main.py", line 78, in _send_safely
+    send(commands)
+    ~~~~^^^^^^^^^^
+  File "/home/denis/Documents/projects/datsteam_dir/datsescape/client/api.py", line 28, in send_commands
+    return parse_move_ack(body)
+  File "/home/denis/Documents/projects/datsteam_dir/datsescape/client/responses.py", line 52, in parse_move_ack
+    raise CommandRejectedError(errors)
+client.responses.CommandRejectedError: move not queued: command is for turn 846, the current turn is 847
+2026-12-13 06:13:41,631 WARNING bot: tick took 2.316s, budget is 1.500s
+2026-12-13 06:15:02,576 WARNING client.http: retry budget exhausted for POST /api/move: ReadTimeout: HTTPSConnectionPool(host='games-test.datsteam.dev', port=443): Read timed out. (read timeout=2.5)
+2026-12-13 06:15:02,576 ERROR bot: sending commands failed
+Traceback (most recent call last):
+  File "/home/denis/Documents/projects/datsteam_dir/datsescape/.venv/lib/python3.13/site-packages/urllib3/connectionpool.py", line 540, in _make_request
+    response = conn.getresponse()
+  File "/home/denis/Documents/projects/datsteam_dir/datsescape/.venv/lib/python3.13/site-packages/urllib3/connection.py", line 638, in getresponse
+    httplib_response = super().getresponse()
+  File "/usr/lib/python3.13/http/client.py", line 1459, in getresponse
+    response.begin()
+    ~~~~~~~~~~~~~~^^
+  File "/usr/lib/python3.13/http/client.py", line 336, in begin
+    version, status, reason = self._read_status()
+                              ~~~~~~~~~~~~~~~~~^^
+  File "/usr/lib/python3.13/http/client.py", line 297, in _read_status
+    line = str(self.fp.readline(_MAXLINE + 1), "iso-8859-1")
+               ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+  File "/usr/lib/python3.13/socket.py", line 719, in readinto
+    return self._sock.recv_into(b)
+           ~~~~~~~~~~~~~~~~~~~~^^^
+  File "/usr/lib/python3.13/ssl.py", line 1304, in recv_into
+    return self.read(nbytes, buffer)
+           ~~~~~~~~~^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.13/ssl.py", line 1138, in read
+    return self._sslobj.read(len, buffer)
+           ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+TimeoutError: The read operation timed out
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/home/denis/Documents/projects/datsteam_dir/datsescape/.venv/lib/python3.13/site-packages/requests/adapters.py", line 696, in send
+    resp = conn.urlopen(
+        method=request.method,
+    ...<9 lines>...
+        chunked=chunked,
+    )
+  File "/home/denis/Documents/projects/datsteam_dir/datsescape/.venv/lib/python3.13/site-packages/urllib3/connectionpool.py", line 847, in urlopen
+    retries = retries.increment(
+        method, url, error=new_e, _pool=self, _stacktrace=sys.exc_info()[2]
+    )
+  File "/home/denis/Documents/projects/datsteam_dir/datsescape/.venv/lib/python3.13/site-packages/urllib3/util/retry.py", line 510, in increment
+    raise reraise(type(error), error, _stacktrace)
+          ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/denis/Documents/projects/datsteam_dir/datsescape/.venv/lib/python3.13/site-packages/urllib3/util/util.py", line 39, in reraise
+    raise value
+  File "/home/denis/Documents/projects/datsteam_dir/datsescape/.venv/lib/python3.13/site-packages/urllib3/connectionpool.py", line 793, in urlopen
+    response = self._make_request(
+        conn,
+    ...<10 lines>...
+        **response_kw,
+    )
+  File "/home/denis/Documents/projects/datsteam_dir/datsescape/.venv/lib/python3.13/site-packages/urllib3/connectionpool.py", line 542, in _make_request
+    self._raise_timeout(err=e, url=url, timeout_value=read_timeout)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/denis/Documents/projects/datsteam_dir/datsescape/.venv/lib/python3.13/site-packages/urllib3/connectionpool.py", line 373, in _raise_timeout
+    raise ReadTimeoutError(
+        self, url, f"Read timed out. (read timeout={timeout_value})"
+    ) from err
+urllib3.exceptions.ReadTimeoutError: HTTPSConnectionPool(host='games-test.datsteam.dev', port=443): Read timed out. (read timeout=2.5)
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/denis/Documents/projects/datsteam_dir/datsescape/client/http.py", line 113, in _attempt
+    response = self._session.request(
+        method,
+    ...<3 lines>...
+        timeout=self._settings.timeout_s,
+    )
+  File "/home/denis/Documents/projects/datsteam_dir/datsescape/.venv/lib/python3.13/site-packages/requests/sessions.py", line 651, in request
+    resp = self.send(prep, **send_kwargs)
+  File "/home/denis/Documents/projects/datsteam_dir/datsescape/.venv/lib/python3.13/site-packages/requests/sessions.py", line 784, in send
+    r = adapter.send(request, **kwargs)
+  File "/home/denis/Documents/projects/datsteam_dir/datsescape/.venv/lib/python3.13/site-packages/requests/adapters.py", line 742, in send
+    raise ReadTimeout(e, request=request)
+requests.exceptions.ReadTimeout: HTTPSConnectionPool(host='games-test.datsteam.dev', port=443): Read timed out. (read timeout=2.5)
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/home/denis/Documents/projects/datsteam_dir/datsescape/main.py", line 78, in _send_safely
+    send(commands)
+    ~~~~^^^^^^^^^^
+  File "/home/denis/Documents/projects/datsteam_dir/datsescape/client/api.py", line 27, in send_commands
+    body = self._client.post("/api/move", dict(commands))
+  File "/home/denis/Documents/projects/datsteam_dir/datsescape/client/http.py", line 81, in post
+    return self.request("POST", path, json_body)
+           ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/denis/Documents/projects/datsteam_dir/datsescape/client/http.py", line 90, in request
+    return self._attempt(method, url, path, json_body)
+           ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/denis/Documents/projects/datsteam_dir/datsescape/client/http.py", line 123, in _attempt
+    raise TransportError(f"{type(exc).__name__}: {exc}", retryable=retryable) from exc
+client.http.TransportError: ReadTimeout: HTTPSConnectionPool(host='games-test.datsteam.dev', port=443): Read timed out. (read timeout=2.5)
+2026-12-13 06:15:02,589 WARNING bot: tick took 2.948s, budget is 1.500s
+2026-12-13 06:15:04,789 WARNING bot: tick took 2.200s, budget is 1.500s
+2026-12-13 06:15:25,352 ERROR bot: sending commands failed
+Traceback (most recent call last):
+  File "/home/denis/Documents/projects/datsteam_dir/datsescape/main.py", line 78, in _send_safely
+    send(commands)
+    ~~~~^^^^^^^^^^
+  File "/home/denis/Documents/projects/datsteam_dir/datsescape/client/api.py", line 28, in send_commands
+    return parse_move_ack(body)
+  File "/home/denis/Documents/projects/datsteam_dir/datsescape/client/responses.py", line 52, in parse_move_ack
+    raise CommandRejectedError(errors)
+client.responses.CommandRejectedError: move not queued: command is for turn 15, the current turn is 16
+2026-12-13 06:15:36,156 ERROR bot: sending commands failed
+Traceback (most recent call last):
+  File "/home/denis/Documents/projects/datsteam_dir/datsescape/main.py", line 78, in _send_safely
+    send(commands)
+    ~~~~^^^^^^^^^^
+  File "/home/denis/Documents/projects/datsteam_dir/datsescape/client/api.py", line 28, in send_commands
+    return parse_move_ack(body)
+  File "/home/denis/Documents/projects/datsteam_dir/datsescape/client/responses.py", line 52, in parse_move_ack
+    raise CommandRejectedError(errors)
+client.responses.CommandRejectedError: move not queued: command is for turn 22, the current turn is 23
