@@ -3,6 +3,8 @@
 Algorithmic Python bot for the DatsEscape gamethon (HTTP + JSON game server).
 The competition is over; the bot is being improved on the test server (`https://games-test.datsteam.dev`).
 
+**📊 [Game statistics](https://gamethon.datsteam.dev/datsescape/stats)  ·  🔌 [Swagger](https://games.datsteam.dev/static/ratrace/docs/openapi)**
+
 ## Setup
 
 ```bash
