@@ -3,6 +3,7 @@
 STATE.md
 logs.txt
 *.log
+replay.html
 .venv/
 __pycache__/
 .pytest_cache/
