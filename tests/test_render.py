@@ -134,3 +134,12 @@ def test_summary_lists_gone_mice_with_distance_walked() -> None:
     ]
     lines = summary_lines(replay)
     assert any("gone abcdefgh turn 3" in line and "walked 3" in line for line in lines)
+
+
+def test_vanished_reports_the_nearest_visible_ball() -> None:
+    replay = Replay("r1", (10, 10))
+    before = Frame(1, (("a", (2, 2), 25),), (), ((2, 8), (9, 9)), ())
+    replay.frames = [before, _frame(2)]
+    assert vanished(replay)[0].ball_distance == 6
+    replay.frames = [_frame(1, ("a", (2, 2))), _frame(2)]
+    assert vanished(replay)[0].ball_distance is None
