@@ -221,6 +221,18 @@ Error shapes: HTTP 400 is either `{"code": int, "errors": [str]}` (game) or `{"e
 - Arena sample (`tests/fixtures/arena_sample.json`): `speed` is 8; `bags`, `coins`, `cheese`, `traps`,
   `evacuationCells` are omitted when empty; enemy ids are 32-char hex (own mice use UUIDs); enemy entries carry
   `teamId`, `seenBy`, `walked`; a `moves[]` entry has no `reason` when the action completed.
+- More log texts: `mouse <id> fell into a hatch at [x y] and took damage 50 (HP 50/100)`,
+  `... fell into a hatch at [x y] and died (HP 50 of 100, at or below half max)`,
+  `... hit by rolling ball at [x y], damage 75 (HP 25/100)`, `... was crushed by a rolling ball at [x y] (damage 75)`,
+  `... died at [x y], dropped a bag: 1 cheese, 1 coins`.
+- A mouse that survives a hatch or a ball hit is hit again if it keeps standing on the trap cell or in the ball's
+  lane: three mice died within ~30 turns in one vertical corridor lane (x=415). The ball moves in a straight line
+  (vertical in that corridor).
+- Deaths logged only as `died at [x y]` without a cause line, clustered near the start zone, are most likely spawn
+  damage (inferred, not confirmed).
+- `GET /api/logs` before the squad exists in a round (no arena request yet): HTTP 400
+  `{'code': 3, 'errors': ['you are not registered in the game, please register first']}`.
+- A late command sent without `turnNo` is answered with `errors: []` (accepted); whether it is applied is unverified.
 - Not reproduced: HTTP 429 (five calls about 0.3 s apart stay under the limit).
 
 ## Unclear points
