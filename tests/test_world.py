@@ -1,0 +1,78 @@
+from collections.abc import Iterable
+
+from models.arena import Arena, parse_arena
+from models.geometry import Point
+from models.world import WorldMap
+
+
+def _arena(
+    turn: int,
+    *,
+    round_id: str = "r1",
+    cells: Iterable[Point] = (),
+    walls: Iterable[Point] = (),
+    mice: Iterable[Point] = (),
+    evac: Iterable[Point] = (),
+) -> Arena:
+    return parse_arena(
+        {
+            "roundId": round_id,
+            "turnNo": turn,
+            "nextTurnIn": 1.0,
+            "size": [10, 10],
+            "cells": [list(c) for c in cells],
+            "walls": [list(w) for w in walls],
+            "mice": [
+                {"id": f"m{i}", "position": list(p), "facing": "up", "hp": 100, "speed": 8}
+                for i, p in enumerate(mice)
+            ],
+            "evacuationCells": [list(e) for e in evac],
+        }
+    )
+
+
+def test_map_and_exits_accumulate_across_turns() -> None:
+    world = WorldMap()
+    world.update(_arena(1, cells=[(1, 1)], walls=[(0, 0)]))
+    world.update(_arena(2, cells=[(2, 1)], evac=[(5, 5)]))
+    assert world.cells == {(1, 1), (2, 1), (5, 5)}
+    assert world.walls == {(0, 0)}
+    assert world.exits == {(5, 5)}
+
+
+def test_a_new_round_wipes_the_memory() -> None:
+    world = WorldMap()
+    world.update(_arena(1, cells=[(1, 1)], mice=[(1, 1)], evac=[(5, 5)]))
+    world.update(_arena(2, round_id="r2", cells=[(7, 7)]))
+    assert world.round_id == "r2"
+    assert world.cells == {(7, 7)}
+    assert world.exits == set()
+    assert not world.visits
+
+
+def test_mouse_cells_are_walkable_even_when_not_reported() -> None:
+    world = WorldMap()
+    world.update(_arena(1, mice=[(3, 3)]))
+    assert world.is_walkable((3, 3))
+
+
+def test_visits_are_counted_once_per_turn_and_standing_still_counts() -> None:
+    world = WorldMap()
+    world.update(_arena(1, mice=[(4, 4)]))
+    world.update(_arena(1, mice=[(4, 4)]))
+    world.update(_arena(2, mice=[(4, 4)]))
+    assert world.visits[(4, 4)] == 2
+
+
+def test_frontier_moves_as_the_map_is_revealed() -> None:
+    world = WorldMap()
+    world.update(_arena(1, cells=[(1, 1)]))
+    assert world.frontier == {(1, 1)}
+    world.update(_arena(2, cells=[(1, 1), (0, 1), (2, 1), (1, 0), (1, 2)]))
+    assert world.frontier == {(0, 1), (2, 1), (1, 0), (1, 2)}
+
+
+def test_a_cell_enclosed_by_walls_is_not_a_frontier() -> None:
+    world = WorldMap()
+    world.update(_arena(1, cells=[(5, 5)], walls=[(4, 5), (6, 5), (5, 4), (5, 6)]))
+    assert world.frontier == set()
