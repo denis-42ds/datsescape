@@ -27,3 +27,7 @@ pytest
 - `main.py` - game loop: fetch state -> decide -> send commands
 
 Game rules live in `GAME_RULES.md` and take priority over any other source.
+
+## Results:
+
+![Leaderboard](https://github.com/denis-42ds/datsescape/blob/main/docs/lb.png)
