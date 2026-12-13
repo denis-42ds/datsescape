@@ -61,6 +61,7 @@ def run_loop(
     while max_ticks is None or stats.ticks < max_ticks:
         started = clock()
         state = _fetch_safely(fetch_state, stats)
+        fetched_s = clock() - started
         if state is not None:
             turn, next_turn_in = timing(state)
             pacer.observe(next_turn_in, started, clock())
@@ -74,7 +75,10 @@ def run_loop(
                 if elapsed > tick_seconds:
                     stats.slow_ticks += 1
                     log.warning(
-                        "tick overran the turn: %.3fs, turn is %.3fs", elapsed, tick_seconds
+                        "tick overran the turn: %.3fs (fetch %.3fs), turn is %.3fs",
+                        elapsed,
+                        fetched_s,
+                        tick_seconds,
                     )
         stats.ticks += 1
         sleep(pacer.delay_to_next_turn(RETRY_PAUSE_S))
@@ -104,7 +108,11 @@ def _act(
     stats: LoopStats,
     clock: Callable[[], float],
 ) -> None:
+    decide_started = clock()
     commands = _decide_safely(decide, state, fallback, stats)
+    decide_s = clock() - decide_started
+    if decide_s > 0.2:
+        log.warning("decide took %.3fs", decide_s)
     if commands is None:
         return
     if not pacer.can_send():
