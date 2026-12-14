@@ -76,3 +76,14 @@ def test_a_cell_enclosed_by_walls_is_not_a_frontier() -> None:
     world = WorldMap()
     world.update(_arena(1, cells=[(5, 5)], walls=[(4, 5), (6, 5), (5, 4), (5, 6)]))
     assert world.frontier == set()
+
+
+def test_mark_wall_turns_a_cell_into_a_wall_and_updates_the_frontier() -> None:
+    world = WorldMap(round_id="r", size=(5, 5), cells={(1, 1), (2, 1)}, frontier={(1, 1), (2, 1)})
+
+    world.mark_wall((2, 1))
+
+    assert (2, 1) in world.walls
+    assert (2, 1) not in world.cells
+    assert (2, 1) not in world.frontier
+    assert (1, 1) in world.frontier

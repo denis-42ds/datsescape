@@ -57,6 +57,15 @@ class WorldMap:
     def is_walkable(self, point: Point) -> bool:
         return point in self.cells and point not in self.walls
 
+    def mark_wall(self, point: Point) -> None:
+        """Record a cell the server refused to enter (a move was cut by a wall)."""
+        self.cells.discard(point)
+        self.frontier.discard(point)
+        if point in self.walls:
+            return
+        self.walls.add(point)
+        self._refresh_frontier([point])
+
     def _is_frontier(self, point: Point) -> bool:
         return self.is_walkable(point) and any(
             self.in_bounds(n) and not self.is_known(n) for n in neighbours(point)
