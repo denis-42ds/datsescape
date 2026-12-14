@@ -19,6 +19,7 @@ class WorldMap:
     exits: set[Point] = field(default_factory=set)
     frontier: set[Point] = field(default_factory=set)
     visits: Counter[Point] = field(default_factory=Counter)
+    traps: dict[Point, int] = field(default_factory=dict)
     last_turn: int = -1
 
     def reset(self, round_id: str | None = None) -> None:
@@ -30,6 +31,7 @@ class WorldMap:
         self.frontier.clear()
         self.visits.clear()
         self.last_turn = -1
+        self.traps.clear()
 
     def update(self, arena: Arena) -> None:
         """Merge one snapshot. Visits are counted once per turn, standing still counts too."""
@@ -65,6 +67,10 @@ class WorldMap:
             return
         self.walls.add(point)
         self._refresh_frontier([point])
+
+    def mark_trap(self, point: Point, turn: int) -> None:
+        """Remember a hatch or teleport entrance and the turn it last fired."""
+        self.traps[point] = turn
 
     def _is_frontier(self, point: Point) -> bool:
         return self.is_walkable(point) and any(

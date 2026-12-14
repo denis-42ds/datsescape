@@ -7,7 +7,7 @@ from typing import Any
 from models.arena import Arena, Mouse
 from models.geometry import Point, manhattan, neighbours
 from models.world import WorldMap
-from strategy.balls import ball_sweeps
+from strategy.balls import BALL_SPEED, ball_sweeps
 from strategy.pathing import (
     DistanceField,
     descend,
@@ -24,6 +24,7 @@ COIN_CAPACITY = 5
 BELT_BONUS = 2
 CLAIM_RADIUS = 6  # frontier cells this close to another mouse's target are left to it
 FRONTIER_RANGE = 80  # first search radius; unlimited only when nothing is found
+TRAP_SAFE_TURNS = 4  # the server disables a fired trap for 5 more turns; keep a margin of one
 
 
 class CoinEvacuationStrategy:
@@ -36,11 +37,11 @@ class CoinEvacuationStrategy:
     def decide(self, state: Arena) -> dict[str, Any] | None:
         world = self.world
         world.update(state)
-        self._learn_walls(state)
+        self._learn_from_moves(state)
         if not state.mice:
             return None
 
-        danger = ball_danger(world, state)
+        danger = ball_danger(world, state) | active_traps(world, state.turn_no)
         exit_field = distance_field(world, world.exits, blocked=danger)
         coin_field = distance_field(world, state.coins, blocked=danger, max_dist=COIN_RANGE)
         occupied = {mouse.position for mouse in state.mice}
@@ -52,7 +53,7 @@ class CoinEvacuationStrategy:
         idle: dict[str, str] = {}
 
         for mouse in sorted(state.mice, key=lambda m: m.id):
-            forbidden = (occupied - {mouse.position}) | reserved
+            forbidden = (occupied - {mouse.position}) | reserved | set(world.traps)
             path = _plan(world, mouse, danger, forbidden, exit_field, coin_field, claimed)
             if not path:
                 idle[mouse.id] = _idle_reason(world, mouse, danger, claimed)
@@ -77,14 +78,20 @@ class CoinEvacuationStrategy:
             return None
         return {"roundId": state.round_id, "turnNo": state.turn_no, "mice": commands}
 
-    def _learn_walls(self, state: Arena) -> None:
-        """Mark the cell where a move was cut by a wall; the server reports it in moves[]."""
+    def _learn_from_moves(self, state: Arena) -> None:
+        """Learn walls and traps from the last turn's results (moves[] is for turn - 1)."""
+        fired = state.turn_no - 1
         for move in state.moves:
             path = self._sent.get(move.mouse_id)
-            if path is None or move.action != "move" or move.reason != "wall":
-                continue
-            if move.requested == len(path) and move.steps < len(path):
-                self.world.mark_wall(path[move.steps])
+            if move.reason == "wall":
+                cut = move.action == "move" and path and move.requested == len(path)
+                if cut and move.steps < len(path):
+                    self.world.mark_wall(path[move.steps])
+            elif move.reason == "trap":
+                if not _near_ball(state, move.position):
+                    self.world.mark_trap(move.position, fired)
+            elif move.reason == "teleport" and path and 0 < move.steps <= len(path):
+                self.world.mark_trap(path[move.steps - 1], fired)
 
 
 def ball_danger(world: WorldMap, state: Arena) -> set[Point]:
@@ -97,6 +104,16 @@ def ball_danger(world: WorldMap, state: Arena) -> set[Point]:
     for ball in state.balls:
         danger |= ball_sweeps(ball, is_wall)[0]
     return danger
+
+
+def active_traps(world: WorldMap, turn: int) -> set[Point]:
+    """Known trap cells that may fire for a mouse moving during `turn`."""
+    return {cell for cell, fired in world.traps.items() if turn > fired + TRAP_SAFE_TURNS}
+
+
+def _near_ball(state: Arena, cell: Point) -> bool:
+    """A ball kill also reports reason=trap, so ignore reports next to a visible ball."""
+    return any(manhattan(ball.position, cell) <= BALL_SPEED + 2 for ball in state.balls)
 
 
 def _coin_capacity(mouse: Mouse) -> int:
@@ -112,8 +129,11 @@ def _plan(
     coin_field: DistanceField,
     claimed: list[Point],
 ) -> list[Point]:
-    if mouse.position in danger:
-        return escape_path(world, mouse.position, danger, mouse.speed, forbidden_end=forbidden)
+    traps = set(world.traps)
+    if mouse.position in danger or mouse.position in traps:
+        return escape_path(
+            world, mouse.position, danger | traps, mouse.speed, forbidden_end=forbidden
+        )
     fields = [exit_field]
     if mouse.pocket.coins < _coin_capacity(mouse):
         fields.append(coin_field)
