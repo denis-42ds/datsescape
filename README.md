@@ -67,14 +67,15 @@ Use three things together: a recording (what the bot saw and sent), the game log
 
 ```bash
 # terminal 1: collect /api/logs (the server keeps only recent messages and has no cursor)
-python -m tools.logwatch                      # appends to recordings/game.log, waits for the squad
+python -m tools.logwatch            # appends to recordings/game.log, waits for the squad
 
 # terminal 2: run the bot with a NEW recording file per run (the recorder appends)
-DATS_RECORD_PATH=recordings/baselineN.jsonl python main.py 2>&1 | tee baselineN.log
+DATS_RECORD_PATH=recordings/baseline_r[round number].jsonl
+python main.py 2>&1 | tee recordings/baseline_r[round number].log
 
 # afterwards
-python -m tools.render recordings/baselineN.jsonl            # summary + replay.html
-python -m tools.render recordings/baselineN.jsonl --round ID -o other.html
+python -m tools.render recordings/baseline_r[round number].jsonl  # summary + replay.html
+python -m tools.render recordings/baseline_r[round number].jsonl --round ID -o other.html
 grep -E "died|ball|hatch|trap|teleport" recordings/game.log | head -40
 ```
 

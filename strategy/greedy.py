@@ -26,10 +26,12 @@ class CoinEvacuationStrategy:
 
     def __init__(self) -> None:
         self.world = WorldMap()
+        self._sent: dict[str, list[Point]] = {}
 
     def decide(self, state: Arena) -> dict[str, Any] | None:
         world = self.world
         world.update(state)
+        self._learn_walls(state)
         if not state.mice:
             return None
 
@@ -41,6 +43,7 @@ class CoinEvacuationStrategy:
         reserved: set[Point] = set()
         claimed: list[Point] = []
         commands: list[dict[str, Any]] = []
+        sent: dict[str, list[Point]] = {}
 
         for mouse in sorted(state.mice, key=lambda m: m.id):
             forbidden = (occupied - {mouse.position}) | reserved
@@ -50,10 +53,21 @@ class CoinEvacuationStrategy:
             reserved.add(path[-1])
             claimed.append(path[-1])
             commands.append({"id": mouse.id, "path": [list(point) for point in path]})
+            sent[mouse.id] = path
 
+        self._sent = sent
         if not commands:
             return None
         return {"roundId": state.round_id, "turnNo": state.turn_no, "mice": commands}
+
+    def _learn_walls(self, state: Arena) -> None:
+        """Mark the cell where a move was cut by a wall; the server reports it in moves[]."""
+        for move in state.moves:
+            path = self._sent.get(move.mouse_id)
+            if path is None or move.action != "move" or move.reason != "wall":
+                continue
+            if move.requested == len(path) and move.steps < len(path):
+                self.world.mark_wall(path[move.steps])
 
 
 def ball_danger(world: WorldMap, state: Arena) -> set[Point]:

@@ -1,4 +1,4 @@
-from models.arena import Arena, Ball, Equipment, Mouse, Pocket
+from models.arena import Arena, Ball, Equipment, Mouse, MoveResult, Pocket
 from strategy.base import NoopStrategy
 from strategy.greedy import CoinEvacuationStrategy
 
@@ -35,6 +35,7 @@ def make_arena(
     exits: set[tuple[int, int]] | None = None,
     walls: set[tuple[int, int]] | None = None,
     balls: tuple[Ball, ...] = (),
+    moves: tuple[MoveResult, ...] = (),
 ) -> Arena:
     return Arena(
         round_id="round-1",
@@ -50,7 +51,7 @@ def make_arena(
         bags=(),
         balls=balls,
         evacuation_cells=frozenset(exits or set()),
-        moves=(),
+        moves=moves,
     )
 
 
@@ -201,3 +202,15 @@ def test_world_memory_survives_between_turns() -> None:
     later = make_arena((mouse,), {(1, 1)})  # the exit is out of sight now
 
     assert paths(strategy.decide(later)) == {"mouse-1": [[2, 1]]}
+
+
+def test_probe_moves_elsewhere_after_a_wall_cut_the_path() -> None:
+    strategy = CoinEvacuationStrategy()
+    mouse = make_mouse("mouse-1", (1, 1))
+    first = paths(strategy.decide(make_arena((mouse,), {(1, 1)})))
+    assert first == {"mouse-1": [[1, 2], [1, 3], [1, 4]]}
+
+    cut = MoveResult("mouse-1", "move", 3, 0, False, True, (1, 1), "right", "wall")
+    second = strategy.decide(make_arena((mouse,), {(1, 1)}, moves=(cut,)))
+
+    assert paths(second) == {"mouse-1": [[2, 1], [3, 1], [4, 1]]}
