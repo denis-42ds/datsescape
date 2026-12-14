@@ -71,6 +71,48 @@ def descend(
             break
         current = min(options, key=lambda cell: (world.visits[cell], cell))
         path.append(current)
-    while path and path[-1] in forbidden_end:
-        path.pop()
-    return path
+    return trim_end(path, forbidden_end)
+
+
+def trim_end(path: list[Point], forbidden_end: Collection[Point]) -> list[Point]:
+    """Drop trailing cells while the path would finish on a forbidden cell."""
+    trimmed = list(path)
+    while trimmed and trimmed[-1] in forbidden_end:
+        trimmed.pop()
+    return trimmed
+
+
+def escape_path(
+    world: WorldMap,
+    start: Point,
+    danger: Collection[Point],
+    steps: int,
+    *,
+    forbidden_end: Collection[Point] = (),
+) -> list[Point]:
+    """Shortest walk to the nearest walkable cell outside `danger`, within `steps`.
+
+    Danger cells may be crossed on the way out. Returns [] when no safe cell is in reach.
+    """
+    dist = {start: 0}
+    previous: dict[Point, Point | None] = {start: None}
+    queue: deque[Point] = deque([start])
+    while queue:
+        current = queue.popleft()
+        if current != start and current not in danger and current not in forbidden_end:
+            path: list[Point] = []
+            cursor: Point | None = current
+            while cursor is not None and cursor != start:
+                path.append(cursor)
+                cursor = previous[cursor]
+            path.reverse()
+            return path
+        if dist[current] >= steps:
+            continue
+        for cell in neighbours(current):
+            if cell in dist or not world.is_walkable(cell):
+                continue
+            dist[cell] = dist[current] + 1
+            previous[cell] = current
+            queue.append(cell)
+    return []
