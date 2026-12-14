@@ -1,5 +1,7 @@
 """Evacuation, coin collection and exploration on top of the shared WorldMap."""
 
+import logging
+from collections import Counter
 from typing import Any
 
 from models.arena import Arena, Mouse
@@ -14,6 +16,9 @@ from strategy.pathing import (
     trim_end,
 )
 
+log = logging.getLogger(__name__)
+
+IDLE_LOG_EVERY = 10  # turns between idle summaries
 COIN_RANGE = 16  # steps; farther coins are ignored
 COIN_CAPACITY = 5
 BELT_BONUS = 2
@@ -44,11 +49,13 @@ class CoinEvacuationStrategy:
         claimed: list[Point] = []
         commands: list[dict[str, Any]] = []
         sent: dict[str, list[Point]] = {}
+        idle: dict[str, str] = {}
 
         for mouse in sorted(state.mice, key=lambda m: m.id):
             forbidden = (occupied - {mouse.position}) | reserved
             path = _plan(world, mouse, danger, forbidden, exit_field, coin_field, claimed)
             if not path:
+                idle[mouse.id] = _idle_reason(world, mouse, danger, claimed)
                 continue
             reserved.add(path[-1])
             claimed.append(path[-1])
@@ -56,6 +63,16 @@ class CoinEvacuationStrategy:
             sent[mouse.id] = path
 
         self._sent = sent
+
+        if idle and state.turn_no % IDLE_LOG_EVERY == 0:
+            log.info(
+                "turn %d: %d/%d mice idle: %s",
+                state.turn_no,
+                len(idle),
+                len(state.mice),
+                dict(Counter(idle.values())),
+            )
+
         if not commands:
             return None
         return {"roundId": state.round_id, "turnNo": state.turn_no, "mice": commands}
@@ -128,6 +145,20 @@ def _explore(
         if mouse.position in field:
             return descend(world, field, mouse.position, mouse.speed, forbidden_end=forbidden)
     return []
+
+
+def _idle_reason(world: WorldMap, mouse: Mouse, danger: set[Point], claimed: list[Point]) -> str:
+    """Why a mouse got no command; used for diagnostics only."""
+    if mouse.position in danger:
+        return "in ball lane, no way out"
+    if not world.frontier:
+        return "no frontier"
+    if mouse.position in world.frontier:
+        return "probe blocked"
+    free = [c for c in world.frontier if all(manhattan(c, t) > CLAIM_RADIUS for t in claimed)]
+    if not free:
+        return "all frontier claimed"
+    return "no route or end cell taken"
 
 
 def _probe(world: WorldMap, mouse: Mouse, danger: set[Point], forbidden: set[Point]) -> list[Point]:
