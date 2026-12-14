@@ -1,278 +1,138 @@
-"""Greedy exploration, coin collection, and evacuation strategy."""
+"""Evacuation, coin collection and exploration on top of the shared WorldMap."""
 
-from collections import deque
 from typing import Any
 
 from models.arena import Arena, Mouse
-from models.geometry import neighbours
+from models.geometry import Point, manhattan, neighbours
+from models.world import WorldMap
+from strategy.balls import ball_sweeps
+from strategy.pathing import (
+    DistanceField,
+    descend,
+    distance_field,
+    escape_path,
+    trim_end,
+)
 
-BALL_SPEED = 6
-DIRECTIONS = {
-    "up": (0, -1),
-    "right": (1, 0),
-    "down": (0, 1),
-    "left": (-1, 0),
-}
-CLOCKWISE = {
-    "up": "right",
-    "right": "down",
-    "down": "left",
-    "left": "up",
-}
+COIN_RANGE = 16  # steps; farther coins are ignored
+COIN_CAPACITY = 5
+BELT_BONUS = 2
+CLAIM_RADIUS = 6  # frontier cells this close to another mouse's target are left to it
+FRONTIER_RANGE = 80  # first search radius; unlimited only when nothing is found
 
 
 class CoinEvacuationStrategy:
-    """Explore toward the center, collect nearby coins, and evacuate."""
+    """Go to the exit when known, else take nearby coins, else explore the frontier."""
+
+    def __init__(self) -> None:
+        self.world = WorldMap()
 
     def decide(self, state: Arena) -> dict[str, Any] | None:
+        world = self.world
+        world.update(state)
         if not state.mice:
             return None
 
-        commands: list[dict[str, Any]] = []
+        danger = ball_danger(world, state)
+        exit_field = distance_field(world, world.exits, blocked=danger)
+        coin_field = distance_field(world, state.coins, blocked=danger, max_dist=COIN_RANGE)
         occupied = {mouse.position for mouse in state.mice}
-        reserved: set[tuple[int, int]] = set()
-        center = (state.size[0] // 2, state.size[1] // 2)
-        dangerous = _ball_danger_cells(state)
+        occupied |= {enemy.unit.position for enemy in state.enemies}
+        reserved: set[Point] = set()
+        claimed: list[Point] = []
+        commands: list[dict[str, Any]] = []
 
-        mice = sorted(state.mice, key=lambda mouse: (mouse.pocket.coins == 0, mouse.id))
-
-        for mouse in mice:
-            blocked = (occupied - {mouse.position}) | reserved | dangerous
-            path: list[tuple[int, int]] = []
-
-            if mouse.pocket.coins and state.evacuation_cells:
-                path = _find_path(
-                    mouse,
-                    state.evacuation_cells,
-                    state.cells,
-                    state.walls,
-                    state.size,
-                    blocked,
-                )
-
-            if not path and not mouse.pocket.coins:
-                closer_coins = {
-                    coin
-                    for coin in state.coins
-                    if _distance(coin, center) <= _distance(mouse.position, center)
-                }
-                coin_path = _find_path(
-                    mouse,
-                    closer_coins,
-                    state.cells,
-                    state.walls,
-                    state.size,
-                    blocked,
-                )
-
-                if coin_path:
-                    path = coin_path
-
+        for mouse in sorted(state.mice, key=lambda m: m.id):
+            forbidden = (occupied - {mouse.position}) | reserved
+            path = _plan(world, mouse, danger, forbidden, exit_field, coin_field, claimed)
             if not path:
-                path = _find_frontier_path(
-                    mouse,
-                    center,
-                    state.cells,
-                    state.walls,
-                    state.size,
-                    blocked,
-                )
-
-            if path:
-                path = path[: mouse.speed]
-                endpoint = path[-1]
-                reserved.add(endpoint)
-                commands.append({"id": mouse.id, "path": [list(point) for point in path]})
-            else:
-                if _is_frontier(
-                    mouse.position,
-                    center,
-                    state.cells,
-                    state.walls,
-                    state.size,
-                    blocked,
-                ):
-                    facing = CLOCKWISE.get(mouse.facing)
-                    if facing is not None:
-                        commands.append({"id": mouse.id, "facing": facing})
+                continue
+            reserved.add(path[-1])
+            claimed.append(path[-1])
+            commands.append({"id": mouse.id, "path": [list(point) for point in path]})
 
         if not commands:
             return None
-
-        return {
-            "roundId": state.round_id,
-            "turnNo": state.turn_no,
-            "mice": commands,
-        }
+        return {"roundId": state.round_id, "turnNo": state.turn_no, "mice": commands}
 
 
-def _distance(a: tuple[int, int], b: tuple[int, int]) -> int:
-    """Return Manhattan distance."""
-    return abs(a[0] - b[0]) + abs(a[1] - b[1])
+def ball_danger(world: WorldMap, state: Arena) -> set[Point]:
+    """Cells that visible rolling balls touch during the coming turn."""
+
+    def is_wall(cell: Point) -> bool:
+        return not world.in_bounds(cell) or cell in world.walls
+
+    danger: set[Point] = set()
+    for ball in state.balls:
+        danger |= ball_sweeps(ball, is_wall)[0]
+    return danger
 
 
-def _reconstruct_path(
-    previous: dict[
-        tuple[int, int],
-        tuple[int, int] | None,
-    ],
-    target: tuple[int, int],
-) -> list[tuple[int, int]]:
-    """Reconstruct a path from BFS predecessor data."""
-    path: list[tuple[int, int]] = []
-    cursor = target
-
-    while previous[cursor] is not None:
-        path.append(cursor)
-        parent = previous[cursor]
-        if parent is None:
-            break
-        cursor = parent
-
-    path.reverse()
-    return path
+def _coin_capacity(mouse: Mouse) -> int:
+    return COIN_CAPACITY + (BELT_BONUS if mouse.equipment.belt else 0)
 
 
-def _find_path(
+def _plan(
+    world: WorldMap,
     mouse: Mouse,
-    targets: set[tuple[int, int]] | frozenset[tuple[int, int]],
-    cells: frozenset[tuple[int, int]],
-    walls: frozenset[tuple[int, int]],
-    size: tuple[int, int],
-    blocked: set[tuple[int, int]],
-) -> list[tuple[int, int]]:
-    """Return the shortest known path to a reachable target."""
-    start = mouse.position
-    goals = set(targets) - blocked
+    danger: set[Point],
+    forbidden: set[Point],
+    exit_field: DistanceField,
+    coin_field: DistanceField,
+    claimed: list[Point],
+) -> list[Point]:
+    if mouse.position in danger:
+        return escape_path(world, mouse.position, danger, mouse.speed, forbidden_end=forbidden)
+    fields = [exit_field]
+    if mouse.pocket.coins < _coin_capacity(mouse):
+        fields.append(coin_field)
+    for field in fields:
+        path = descend(world, field, mouse.position, mouse.speed, forbidden_end=forbidden)
+        if path:
+            return path
+    return _explore(world, mouse, danger, forbidden, claimed)
+
+
+def _explore(
+    world: WorldMap,
+    mouse: Mouse,
+    danger: set[Point],
+    forbidden: set[Point],
+    claimed: list[Point],
+) -> list[Point]:
+    if mouse.position in world.frontier:
+        return _probe(world, mouse, danger, forbidden)
+    goals = [
+        cell
+        for cell in world.frontier
+        if all(manhattan(cell, target) > CLAIM_RADIUS for target in claimed)
+    ]
     if not goals:
         return []
-
-    walkable = (set(cells) | {start}) - set(walls)
-    width, height = size
-    queue = deque([start])
-    previous: dict[tuple[int, int], tuple[int, int] | None] = {start: None}
-
-    while queue:
-        current = queue.popleft()
-
-        if current in goals:
-            return _reconstruct_path(previous, current)
-
-        for neighbour in neighbours(current):
-            x, y = neighbour
-            if not (0 <= x < width and 0 <= y < height):
-                continue
-            if neighbour not in walkable or neighbour in previous:
-                continue
-            if neighbour in blocked:
-                continue
-
-            queue.append(neighbour)
-            previous[neighbour] = current
-
+    for limit in (FRONTIER_RANGE, None):
+        field = distance_field(world, goals, blocked=danger, max_dist=limit)
+        if mouse.position in field:
+            return descend(world, field, mouse.position, mouse.speed, forbidden_end=forbidden)
     return []
 
 
-def _find_frontier_path(
-    mouse: Mouse,
-    center: tuple[int, int],
-    cells: frozenset[tuple[int, int]],
-    walls: frozenset[tuple[int, int]],
-    size: tuple[int, int],
-    blocked: set[tuple[int, int]],
-) -> list[tuple[int, int]]:
-    """Find a shortest known path to a visible exploration frontier."""
-    start = mouse.position
-    walkable = (set(cells) | {start}) - set(walls)
-    width, height = size
-
-    queue = deque([start])
-    previous: dict[tuple[int, int], tuple[int, int] | None] = {start: None}
-    best_path: list[tuple[int, int]] | None = None
-    best_score: tuple[int, int, tuple[int, int]] | None = None
-
-    while queue:
-        current = queue.popleft()
-
-        for next_cell in neighbours(current):
-            x, y = next_cell
-            if not (0 <= x < width and 0 <= y < height):
-                continue
-            if next_cell in walkable or next_cell in walls or next_cell in blocked:
-                continue
-            if _distance(next_cell, center) >= _distance(current, center):
-                continue
-
-            path = _reconstruct_path(previous, current)
-            score = (_distance(next_cell, center), len(path), current)
-
-            if best_score is None or score < best_score:
-                best_score = score
-                best_path = path
-
-        for next_cell in neighbours(current):
-            x, y = next_cell
-            if not (0 <= x < width and 0 <= y < height):
-                continue
-            if next_cell not in walkable or next_cell in previous:
-                continue
-            if next_cell in blocked:
-                continue
-
-            queue.append(next_cell)
-            previous[next_cell] = current
-
-    return best_path or []
-
-
-def _ball_danger_cells(state: Arena) -> set[tuple[int, int]]:
-    """Estimate visible rolling-ball paths for the current turn."""
-    dangerous: set[tuple[int, int]] = set()
-    width, height = state.size
-
-    for ball in state.balls:
-        dangerous.add(ball.position)
-        direction = DIRECTIONS.get(ball.facing)
-        if direction is None:
-            continue
-
-        dx, dy = direction
-        for step in range(1, BALL_SPEED + 1):
-            position = (
-                ball.position[0] + dx * step,
-                ball.position[1] + dy * step,
-            )
-            x, y = position
-
-            if not (0 <= x < width and 0 <= y < height):
-                break
-            if position in state.walls:
-                break
-
-            dangerous.add(position)
-
-    return dangerous
-
-
-def _is_frontier(
-    position: tuple[int, int],
-    center: tuple[int, int],
-    cells: frozenset[tuple[int, int]],
-    walls: frozenset[tuple[int, int]],
-    size: tuple[int, int],
-    blocked: set[tuple[int, int]],
-) -> bool:
-    """Return whether a position borders an unknown cell closer to the center."""
-    width, height = size
-    known = set(cells) | set(walls)
-
-    for next_cell in neighbours(position):
-        x, y = next_cell
-        if not (0 <= x < width and 0 <= y < height):
-            continue
-        if next_cell in known or next_cell in blocked:
-            continue
-        if _distance(next_cell, center) < _distance(position, center):
-            return True
-
-    return False
+def _probe(world: WorldMap, mouse: Mouse, danger: set[Point], forbidden: set[Point]) -> list[Point]:
+    """Step from a frontier cell into unknown territory in a straight line."""
+    center = (world.size[0] // 2, world.size[1] // 2)
+    options = [
+        cell
+        for cell in neighbours(mouse.position)
+        if world.in_bounds(cell) and not world.is_known(cell)
+    ]
+    if not options:
+        return []
+    target = min(options, key=lambda cell: (manhattan(cell, center), cell))
+    dx, dy = target[0] - mouse.position[0], target[1] - mouse.position[1]
+    path: list[Point] = []
+    cell = mouse.position
+    for _ in range(mouse.speed):
+        cell = (cell[0] + dx, cell[1] + dy)
+        if not world.in_bounds(cell) or cell in world.walls or cell in danger:
+            break
+        path.append(cell)
+    return trim_end(path, forbidden)

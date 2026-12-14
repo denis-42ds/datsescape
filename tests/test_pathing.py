@@ -1,7 +1,7 @@
 from collections import Counter
 
 from models.world import WorldMap
-from strategy.pathing import descend, distance_field
+from strategy.pathing import descend, distance_field, escape_path, trim_end
 
 
 def make_world(cells: set[tuple[int, int]], visits: Counter | None = None) -> WorldMap:
@@ -92,3 +92,27 @@ def test_unreachable_start_gives_empty_path() -> None:
     field = distance_field(world, [(5, 0)])
 
     assert descend(world, field, (10, 10), 8) == []
+
+
+def test_trim_end_drops_forbidden_tail() -> None:
+    assert trim_end([(1, 0), (2, 0)], {(2, 0)}) == [(1, 0)]
+    assert trim_end([(1, 0)], {(1, 0)}) == []
+
+
+def test_escape_path_reaches_nearest_safe_cell() -> None:
+    world = make_world(CORRIDOR)
+    danger = {(0, 0), (1, 0), (2, 0)}
+
+    assert escape_path(world, (1, 0), danger, 3) == [(2, 0), (3, 0)]
+
+
+def test_escape_path_gives_up_beyond_reach() -> None:
+    world = make_world(CORRIDOR)
+
+    assert escape_path(world, (1, 0), {(0, 0), (1, 0), (2, 0)}, 1) == []
+
+
+def test_escape_path_skips_forbidden_end() -> None:
+    world = make_world(CORRIDOR)
+
+    assert escape_path(world, (1, 0), {(1, 0)}, 3, forbidden_end={(0, 0)}) == [(2, 0)]

@@ -1,4 +1,4 @@
-from models.arena import Arena, Equipment, Mouse, Pocket
+from models.arena import Arena, Ball, Equipment, Mouse, Pocket
 from strategy.base import NoopStrategy
 from strategy.greedy import CoinEvacuationStrategy
 
@@ -34,6 +34,7 @@ def make_arena(
     coins: tuple[tuple[int, int], ...] = (),
     exits: set[tuple[int, int]] | None = None,
     walls: set[tuple[int, int]] | None = None,
+    balls: tuple[Ball, ...] = (),
 ) -> Arena:
     return Arena(
         round_id="round-1",
@@ -47,10 +48,15 @@ def make_arena(
         coins=coins,
         cheese=(),
         bags=(),
-        balls=(),
+        balls=balls,
         evacuation_cells=frozenset(exits or set()),
         moves=(),
     )
+
+
+def paths(result: dict | None) -> dict[str, list[list[int]]]:
+    assert result is not None
+    return {cmd["id"]: cmd["path"] for cmd in result["mice"]}
 
 
 def test_collects_nearest_visible_coin() -> None:
@@ -79,10 +85,14 @@ def test_evacuates_mouse_carrying_coins() -> None:
         exits={(3, 1)},
     )
 
-    result = CoinEvacuationStrategy().decide(arena)
+    assert paths(CoinEvacuationStrategy().decide(arena)) == {"mouse-1": [[2, 1], [3, 1]]}
 
-    assert result is not None
-    assert result["mice"] == [{"id": "mouse-1", "path": [[2, 1], [3, 1]]}]
+
+def test_empty_handed_mouse_also_heads_for_a_known_exit() -> None:
+    mouse = make_mouse("mouse-1", (1, 1))
+    arena = make_arena((mouse,), {(1, 1), (2, 1), (3, 1)}, exits={(3, 1)})
+
+    assert paths(CoinEvacuationStrategy().decide(arena)) == {"mouse-1": [[2, 1], [3, 1]]}
 
 
 def test_path_does_not_cross_walls() -> None:
@@ -94,88 +104,100 @@ def test_path_does_not_cross_walls() -> None:
         walls={(2, 1)},
     )
 
-    result = CoinEvacuationStrategy().decide(arena)
-
-    assert result is not None
-    #  assert result["mice"][0]["path"] == [[1, 2], [2, 2], [3, 2], [3, 1]]
-    assert result["mice"][0]["path"] == [[1, 2], [2, 2], [3, 2]]
+    assert paths(CoinEvacuationStrategy().decide(arena)) == {"mouse-1": [[1, 2], [2, 2], [3, 2]]}
 
 
 def test_path_is_limited_by_mouse_speed() -> None:
     mouse = make_mouse("mouse-1", (1, 1), speed=2)
-    arena = make_arena(
-        (mouse,),
-        {(1, 1), (2, 1), (3, 1), (4, 1)},
-        coins=((4, 1),),
-    )
+    arena = make_arena((mouse,), {(1, 1), (2, 1), (3, 1), (4, 1)}, coins=((4, 1),))
 
-    result = CoinEvacuationStrategy().decide(arena)
-
-    assert result is not None
-    assert result["mice"][0]["path"] == [[2, 1], [3, 1]]
-
-
-def test_explores_when_no_coins_are_visible() -> None:
-    mouse = make_mouse("mouse-1", (1, 1))
-    arena = make_arena((mouse,), {(1, 1)})
-
-    result = CoinEvacuationStrategy().decide(arena)
-
-    assert result is not None
-    assert result["mice"] == [{"id": "mouse-1", "facing": "down"}]
+    assert paths(CoinEvacuationStrategy().decide(arena)) == {"mouse-1": [[2, 1], [3, 1]]}
 
 
 def test_does_not_send_commands_without_mice() -> None:
-    arena = make_arena((), set())
-
-    assert CoinEvacuationStrategy().decide(arena) is None
+    assert CoinEvacuationStrategy().decide(make_arena((), set())) is None
 
 
-def test_mice_reserve_different_target_cells() -> None:
-    mice = (
-        make_mouse("mouse-1", (1, 1)),
-        make_mouse("mouse-2", (3, 1)),
-    )
-    arena = make_arena(
-        mice,
-        {(1, 1), (2, 1), (3, 1)},
-        coins=((2, 1),),
-    )
-
-    result = CoinEvacuationStrategy().decide(arena)
-
-    assert result is not None
-    assert result["mice"] == [
-        {"id": "mouse-1", "path": [[2, 1]]},
-        {"id": "mouse-2", "facing": "down"},
-    ]
-
-
-def test_explores_toward_center_when_no_coins_are_visible() -> None:
-    mouse = make_mouse("mouse-1", (1, 1), speed=3)
-    arena = make_arena(
-        (mouse,),
-        {(1, 1), (2, 1), (3, 1)},
-    )
-
-    result = CoinEvacuationStrategy().decide(arena)
-
-    assert result is not None
-    assert result["mice"][0]["path"] == [[2, 1], [3, 1]]
-
-
-def test_does_not_explore_away_from_center() -> None:
-    mouse = make_mouse("mouse-1", (5, 5))
-    arena = make_arena((mouse,), {(5, 5)})
-
-    assert CoinEvacuationStrategy().decide(arena) is None
-
-
-def test_turns_clockwise_when_mouse_reaches_frontier() -> None:
+def test_probes_unknown_cells_from_a_frontier_cell() -> None:
     mouse = make_mouse("mouse-1", (1, 1))
     arena = make_arena((mouse,), {(1, 1)})
 
-    result = CoinEvacuationStrategy().decide(arena)
+    # Unknown neighbours (1, 2) and (2, 1) tie on distance to the center; (1, 2) sorts first.
+    assert paths(CoinEvacuationStrategy().decide(arena)) == {"mouse-1": [[1, 2], [1, 3], [1, 4]]}
 
-    assert result is not None
-    assert result["mice"] == [{"id": "mouse-1", "facing": "down"}]
+
+def test_explores_even_when_it_does_not_get_closer_to_the_center() -> None:
+    mouse = make_mouse("mouse-1", (5, 5))
+    arena = make_arena((mouse,), {(5, 5)})
+
+    assert paths(CoinEvacuationStrategy().decide(arena))["mouse-1"]
+
+
+def test_walks_to_the_only_frontier_cell() -> None:
+    row = {(x, 1) for x in range(1, 6)}
+    walls = {(x, 0) for x in range(7)} | {(x, 2) for x in range(7)} | {(0, 1)}
+    mouse = make_mouse("mouse-1", (1, 1))
+    arena = make_arena((mouse,), row, walls=walls)
+
+    assert paths(CoinEvacuationStrategy().decide(arena)) == {"mouse-1": [[2, 1], [3, 1], [4, 1]]}
+
+
+def test_mice_split_between_far_apart_frontiers() -> None:
+    row = {(x, 1) for x in range(1, 9)}
+    walls = {(x, 0) for x in range(10)} | {(x, 2) for x in range(10)}
+    mice = (make_mouse("a", (4, 1)), make_mouse("b", (5, 1)))
+    arena = make_arena(mice, row, walls=walls)
+
+    assert paths(CoinEvacuationStrategy().decide(arena)) == {
+        "a": [[3, 1], [2, 1], [1, 1]],
+        "b": [[6, 1], [7, 1], [8, 1]],
+    }
+
+
+def test_mice_reserve_different_end_cells() -> None:
+    mice = (make_mouse("mouse-1", (1, 1)), make_mouse("mouse-2", (3, 1)))
+    arena = make_arena(mice, {(1, 1), (2, 1), (3, 1)}, coins=((2, 1),))
+
+    assert paths(CoinEvacuationStrategy().decide(arena)) == {
+        "mouse-1": [[2, 1]],
+        "mouse-2": [[3, 2], [3, 3], [3, 4]],
+    }
+
+
+def test_mouse_passes_through_an_ally_but_does_not_stop_on_it() -> None:
+    mice = (make_mouse("mouse-1", (1, 1)), make_mouse("mouse-2", (2, 1)))
+    arena = make_arena(mice, {(1, 1), (2, 1), (3, 1), (4, 1)}, coins=((4, 1),))
+
+    assert paths(CoinEvacuationStrategy().decide(arena)) == {
+        "mouse-1": [[2, 1], [3, 1], [4, 1]],
+        "mouse-2": [[3, 1]],
+    }
+
+
+def test_mouse_in_a_ball_lane_steps_out_of_it() -> None:
+    lane = {(5, y) for y in range(10)} | {(6, 4)}
+    mouse = make_mouse("mouse-1", (5, 4))
+    arena = make_arena((mouse,), lane, balls=(Ball((5, 2), "down"),))
+
+    assert paths(CoinEvacuationStrategy().decide(arena)) == {"mouse-1": [[6, 4]]}
+
+
+def test_path_avoids_the_ball_sweep() -> None:
+    cells = {(x, 5) for x in range(10)} | {(5, y) for y in range(10)}
+    mouse = make_mouse("mouse-1", (3, 5))
+    arena = make_arena((mouse,), cells, coins=((8, 5),), balls=(Ball((5, 1), "down"),))
+    sweep = {(5, y) for y in range(1, 8)}
+
+    result = paths(CoinEvacuationStrategy().decide(arena))
+
+    assert not sweep & {tuple(cell) for cell in result["mouse-1"]}
+
+
+def test_world_memory_survives_between_turns() -> None:
+    strategy = CoinEvacuationStrategy()
+    mouse = make_mouse("mouse-1", (1, 1))
+    strategy.decide(make_arena((mouse,), {(1, 1), (2, 1)}, exits={(2, 1)}))
+
+    later = make_arena((mouse,), {(1, 1)})  # the exit is out of sight now
+
+    assert paths(strategy.decide(later)) == {"mouse-1": [[2, 1]]}
