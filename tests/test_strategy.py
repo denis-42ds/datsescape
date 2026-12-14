@@ -4,6 +4,9 @@ from models.arena import Arena, Ball, Equipment, Mouse, MoveResult, Pocket
 from strategy.base import NoopStrategy
 from strategy.greedy import CoinEvacuationStrategy
 
+SEALED_ROW = {(x, 1) for x in range(1, 7)}
+SEALED_WALLS = {(x, y) for x in range(8) for y in (0, 2)} | {(0, 1), (7, 1)}
+
 
 def test_noop_strategy_returns_no_commands() -> None:
     assert NoopStrategy().decide({"any": "state"}) is None
@@ -38,10 +41,11 @@ def make_arena(
     walls: set[tuple[int, int]] | None = None,
     balls: tuple[Ball, ...] = (),
     moves: tuple[MoveResult, ...] = (),
+    turn_no: int = 10,
 ) -> Arena:
     return Arena(
         round_id="round-1",
-        turn_no=10,
+        turn_no=turn_no,
         next_turn_in=1.0,
         size=(10, 10),
         mice=mice,
@@ -228,3 +232,64 @@ def test_idle_mouse_is_reported_with_a_reason(caplog) -> None:
 
     assert "1/1 mice idle" in caplog.text
     assert "no frontier" in caplog.text
+
+
+def trap_move(position: tuple[int, int], reason: str = "trap", steps: int = 1) -> MoveResult:
+    return MoveResult("mouse-1", "move", 3, steps, False, True, position, "right", reason)
+
+
+def test_mouse_leaves_a_hatch_cell_it_fell_into() -> None:
+    strategy = CoinEvacuationStrategy()
+    mouse = make_mouse("mouse-1", (2, 1))
+    arena = make_arena((mouse,), {(1, 1), (2, 1), (3, 1)}, moves=(trap_move((2, 1)),))
+
+    assert paths(strategy.decide(arena)) == {"mouse-1": [[1, 1]]}
+    assert strategy.world.traps == {(2, 1): 9}
+
+
+def test_mouse_never_stops_on_a_known_hatch_cell() -> None:
+    mouse = make_mouse("mouse-1", (1, 1))
+    arena = make_arena(
+        (mouse,), {(1, 1), (2, 1), (3, 1)}, coins=((3, 1),), moves=(trap_move((3, 1)),)
+    )
+
+    assert paths(CoinEvacuationStrategy().decide(arena)) == {"mouse-1": [[2, 1]]}
+
+
+def test_disabled_hatch_can_be_crossed_but_an_active_one_seals_the_corridor() -> None:
+    strategy = CoinEvacuationStrategy()
+    mouse = make_mouse("mouse-1", (1, 1))
+    first = make_arena(
+        (mouse,), SEALED_ROW, coins=((6, 1),), walls=SEALED_WALLS, moves=(trap_move((3, 1)),)
+    )
+    later = make_arena((mouse,), SEALED_ROW, coins=((6, 1),), walls=SEALED_WALLS, turn_no=20)
+
+    assert paths(strategy.decide(first)) == {"mouse-1": [[2, 1], [3, 1], [4, 1]]}
+    assert strategy.decide(later) is None
+
+
+def test_teleport_entrance_is_taken_from_the_sent_path() -> None:
+    strategy = CoinEvacuationStrategy()
+    mouse = make_mouse("mouse-1", (1, 1))
+    row = {(x, 1) for x in range(1, 7)}
+    strategy.decide(make_arena((mouse,), row, coins=((6, 1),)))
+    jump = trap_move((9, 9), reason="teleport", steps=2)
+
+    strategy.decide(make_arena((mouse,), row, coins=((6, 1),), turn_no=11, moves=(jump,)))
+
+    assert strategy.world.traps == {(3, 1): 10}
+
+
+def test_trap_report_next_to_a_ball_is_not_recorded() -> None:
+    strategy = CoinEvacuationStrategy()
+    mouse = make_mouse("mouse-1", (1, 1))
+    arena = make_arena(
+        (mouse,),
+        {(1, 1), (2, 1)},
+        balls=(Ball((5, 1), "left"),),
+        moves=(trap_move((2, 1)),),
+    )
+
+    strategy.decide(arena)
+
+    assert strategy.world.traps == {}

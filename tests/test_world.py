@@ -87,3 +87,15 @@ def test_mark_wall_turns_a_cell_into_a_wall_and_updates_the_frontier() -> None:
     assert (2, 1) not in world.cells
     assert (2, 1) not in world.frontier
     assert (1, 1) in world.frontier
+
+
+def test_mark_trap_keeps_the_latest_turn_and_reset_clears_it() -> None:
+    world = WorldMap(round_id="r")
+    world.mark_trap((2, 1), 5)
+    world.mark_trap((2, 1), 12)
+
+    assert world.traps == {(2, 1): 12}
+
+    world.reset("r2")
+
+    assert world.traps == {}
