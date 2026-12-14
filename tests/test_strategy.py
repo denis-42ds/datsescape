@@ -1,3 +1,5 @@
+import logging
+
 from models.arena import Arena, Ball, Equipment, Mouse, MoveResult, Pocket
 from strategy.base import NoopStrategy
 from strategy.greedy import CoinEvacuationStrategy
@@ -214,3 +216,15 @@ def test_probe_moves_elsewhere_after_a_wall_cut_the_path() -> None:
     second = strategy.decide(make_arena((mouse,), {(1, 1)}, moves=(cut,)))
 
     assert paths(second) == {"mouse-1": [[2, 1], [3, 1], [4, 1]]}
+
+
+def test_idle_mouse_is_reported_with_a_reason(caplog) -> None:
+    mouse = make_mouse("mouse-1", (1, 1))
+    walls = {(0, 1), (2, 1), (1, 0), (1, 2)}
+    arena = make_arena((mouse,), {(1, 1)}, walls=walls)
+
+    with caplog.at_level(logging.INFO, logger="strategy.greedy"):
+        assert CoinEvacuationStrategy().decide(arena) is None
+
+    assert "1/1 mice idle" in caplog.text
+    assert "no frontier" in caplog.text

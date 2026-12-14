@@ -49,7 +49,7 @@ git status -s && git diff --check && ruff check . && ruff format --check . && py
 ## Running the bot
 
 ```bash
-python main.py 2>&1 | tee baselineN.log
+python main.py 2>&1 | tee baseline_r[round number].log
 ```
 
 Stop with Ctrl+C: the last line, `loop stats: ...`, shows the counters:
