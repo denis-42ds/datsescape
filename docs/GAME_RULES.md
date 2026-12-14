@@ -234,6 +234,14 @@ Error shapes: HTTP 400 is either `{"code": int, "errors": [str]}` (game) or `{"e
   `{'code': 3, 'errors': ['you are not registered in the game, please register first']}`.
 - A late command sent without `turnNo` is answered with `errors: []` (accepted); whether it is applied is unverified.
 - Not reproduced: HTTP 429 (five calls about 0.3 s apart stay under the limit).
+- Log text `mouse <id> died from overstaying in the spawn` confirms spawn-damage deaths (was inferred).
+- A hatch at HP <= 50 kills: `... fell into a hatch at [x y] and died (HP 50 of 100, at or below half max)`.
+  Two hatches in a row are lethal from full HP. A mouse that stays on a fired hatch dies when it re-arms.
+- Enemies kill by repeated hits from adjacent cells (30 side, 50 back) while our mice stand still.
+- Hatches are dense in some corridors: five within about 45 cells on one diagonal ring corridor.
+- A test round with score 0 showed 34 in the stats "points" column; this contradicts "0 score = 0
+  tournament points". Unverified: the column may not be tournament points, or test rounds differ.
+- Network: with `ReadTimeout` at 0.8 s about 31% of turns had no recorded state in one long run.
 
 ## Unclear points
 
