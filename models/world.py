@@ -68,6 +68,13 @@ class WorldMap:
         self.walls.add(point)
         self._refresh_frontier([point])
 
+    def mark_walkable(self, point: Point) -> None:
+        """Record a cell a mouse has actually entered (it may never have been in sight)."""
+        if point in self.walls or point in self.cells:
+            return
+        self.cells.add(point)
+        self._refresh_frontier([point])
+
     def mark_trap(self, point: Point, turn: int) -> None:
         """Remember a hatch or teleport entrance and the turn it last fired."""
         self.traps[point] = turn

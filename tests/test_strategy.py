@@ -332,3 +332,16 @@ def test_second_mouse_still_heads_for_a_frontier_claimed_by_the_first() -> None:
         "a": [[2, 1], [3, 1], [4, 1]],
         "b": [[3, 1], [4, 1], [5, 1]],
     }
+
+
+def test_cells_entered_by_a_move_become_known_walkable_cells() -> None:
+    strategy = CoinEvacuationStrategy()
+    mouse = make_mouse("mouse-1", (1, 1))
+    first = paths(strategy.decide(make_arena((mouse,), {(1, 1)})))
+    assert first == {"mouse-1": [[1, 2], [1, 3], [1, 4]]}
+
+    done = MoveResult("mouse-1", "move", 3, 3, True, True, (1, 4), "down", None)
+    moved = make_mouse("mouse-1", (1, 4))
+    strategy.decide(make_arena((moved,), {(1, 4)}, moves=(done,)))
+
+    assert {(1, 2), (1, 3)} <= strategy.world.cells

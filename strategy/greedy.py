@@ -4,7 +4,7 @@ import logging
 from collections import Counter
 from typing import Any
 
-from models.arena import Arena, Mouse
+from models.arena import Arena, Mouse, MoveResult
 from models.geometry import Point, manhattan, neighbours
 from models.world import WorldMap
 from strategy.balls import BALL_SPEED, ball_sweeps
@@ -85,6 +85,8 @@ class CoinEvacuationStrategy:
         fired = state.turn_no - 1
         for move in state.moves:
             path = self._sent.get(move.mouse_id)
+            if path:
+                self._learn_entered(move, path)
             if move.reason in CUT_REASONS:
                 cut = move.action == "move" and path and move.requested == len(path)
                 if cut and move.steps < len(path):
@@ -94,6 +96,18 @@ class CoinEvacuationStrategy:
                     self.world.mark_trap(move.position, fired)
             elif move.reason == "teleport" and path and 0 < move.steps <= len(path):
                 self.world.mark_trap(path[move.steps - 1], fired)
+
+    def _learn_entered(self, move: MoveResult, path: list[Point]) -> None:
+        """Cells the server says were entered are walkable, even if never seen."""
+        if move.action != "move" or move.steps <= 0 or move.requested != len(path):
+            return
+        if move.reason not in (None, "collision", *CUT_REASONS):
+            return
+        entered = path[: move.steps]
+        if move.position != entered[-1]:
+            return
+        for cell in entered:
+            self.world.mark_walkable(cell)
 
 
 def ball_danger(world: WorldMap, state: Arena) -> set[Point]:
