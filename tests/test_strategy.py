@@ -1,5 +1,7 @@
 import logging
 
+import pytest
+
 from models.arena import Arena, Ball, Equipment, Mouse, MoveResult, Pocket
 from strategy.base import NoopStrategy
 from strategy.greedy import CoinEvacuationStrategy
@@ -305,3 +307,28 @@ def test_trap_report_next_to_a_ball_is_not_recorded() -> None:
     strategy.decide(arena)
 
     assert strategy.world.traps == {}
+
+
+def test_prefers_the_more_central_frontier_over_a_nearer_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("strategy.greedy.INWARD_SLACK", 0)
+    row = {(x, 5) for x in range(1, 9)}
+    walls = {(x, y) for x in range(10) for y in (4, 6)}
+    mouse = make_mouse("mouse-1", (2, 5))
+    arena = make_arena((mouse,), row, walls=walls)
+
+    # Frontier cells are (1, 5) [4 from the center, 1 step away] and (8, 5) [3 from it].
+    assert paths(CoinEvacuationStrategy().decide(arena)) == {"mouse-1": [[3, 5], [4, 5], [5, 5]]}
+
+
+def test_second_mouse_still_heads_for_a_frontier_claimed_by_the_first() -> None:
+    row = {(x, 1) for x in range(1, 6)}
+    walls = {(x, 0) for x in range(7)} | {(x, 2) for x in range(7)} | {(0, 1)}
+    mice = (make_mouse("a", (1, 1)), make_mouse("b", (2, 1)))
+    arena = make_arena(mice, row, walls=walls)
+
+    assert paths(CoinEvacuationStrategy().decide(arena)) == {
+        "a": [[2, 1], [3, 1], [4, 1]],
+        "b": [[3, 1], [4, 1], [5, 1]],
+    }
