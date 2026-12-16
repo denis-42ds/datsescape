@@ -25,6 +25,7 @@ BELT_BONUS = 2
 CLAIM_RADIUS = 6  # frontier cells this close to another mouse's target are left to it
 FRONTIER_RANGE = 80  # first search radius; unlimited only when nothing is found
 TRAP_SAFE_TURNS = 4  # the server disables a fired trap for 5 more turns; keep a margin of one
+CUT_REASONS = frozenset({"wall", "spawn"})  # the server cut the path before this cell
 
 
 class CoinEvacuationStrategy:
@@ -83,7 +84,7 @@ class CoinEvacuationStrategy:
         fired = state.turn_no - 1
         for move in state.moves:
             path = self._sent.get(move.mouse_id)
-            if move.reason == "wall":
+            if move.reason in CUT_REASONS:
                 cut = move.action == "move" and path and move.requested == len(path)
                 if cut and move.steps < len(path):
                     self.world.mark_wall(path[move.steps])
