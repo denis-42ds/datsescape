@@ -70,8 +70,7 @@ Use three things together: a recording (what the bot saw and sent), the game log
 python -m tools.logwatch            # appends to recordings/game.log, waits for the squad
 
 # terminal 2: run the bot with a NEW recording file per run (the recorder appends)
-DATS_RECORD_PATH=recordings/baseline_r[round number].jsonl
-python main.py 2>&1 | tee recordings/baseline_r[round number].log
+DATS_RECORD_PATH=recordings/baseline_r[round number].jsonl python main.py 2>&1 | tee recordings/baseline_r[round number].log
 
 # afterwards
 python -m tools.render recordings/baseline_r[round number].jsonl  # summary + replay.html

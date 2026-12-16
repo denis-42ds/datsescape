@@ -26,6 +26,7 @@ CLAIM_RADIUS = 6  # frontier cells this close to another mouse's target are left
 FRONTIER_RANGE = 80  # first search radius; unlimited only when nothing is found
 TRAP_SAFE_TURNS = 4  # the server disables a fired trap for 5 more turns; keep a margin of one
 CUT_REASONS = frozenset({"wall", "spawn"})  # the server cut the path before this cell
+INWARD_SLACK = 60  # frontier cells this close to the most central one are explored first
 
 
 class CoinEvacuationStrategy:
@@ -154,13 +155,40 @@ def _explore(
 ) -> list[Point]:
     if mouse.position in world.frontier:
         return _probe(world, mouse, danger, forbidden)
-    goals = [
+    center = (world.size[0] // 2, world.size[1] // 2)
+    free = [
         cell
         for cell in world.frontier
         if all(manhattan(cell, target) > CLAIM_RADIUS for target in claimed)
     ]
-    if not goals:
-        return []
+    for goals in _goal_tiers(free, list(world.frontier), center):
+        path = _route(world, mouse, goals, danger, forbidden)
+        if path:
+            return path
+    return []
+
+
+def _goal_tiers(free: list[Point], everything: list[Point], center: Point) -> list[list[Point]]:
+    """Goal sets from most to least wanted: inward free cells, free cells, any frontier cell."""
+    tiers: list[list[Point]] = []
+    if free:
+        best = min(manhattan(cell, center) for cell in free)
+        inward = [cell for cell in free if manhattan(cell, center) <= best + INWARD_SLACK]
+        tiers.append(inward)
+        if len(inward) < len(free):
+            tiers.append(free)
+    if len(everything) > len(free):
+        tiers.append(everything)
+    return tiers
+
+
+def _route(
+    world: WorldMap,
+    mouse: Mouse,
+    goals: list[Point],
+    danger: set[Point],
+    forbidden: set[Point],
+) -> list[Point]:
     for limit in (FRONTIER_RANGE, None):
         field = distance_field(world, goals, blocked=danger, max_dist=limit)
         if mouse.position in field:
