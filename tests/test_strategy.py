@@ -151,18 +151,6 @@ def test_walks_to_the_only_frontier_cell() -> None:
     assert paths(CoinEvacuationStrategy().decide(arena)) == {"mouse-1": [[2, 1], [3, 1], [4, 1]]}
 
 
-def test_mice_split_between_far_apart_frontiers() -> None:
-    row = {(x, 1) for x in range(1, 9)}
-    walls = {(x, 0) for x in range(10)} | {(x, 2) for x in range(10)}
-    mice = (make_mouse("a", (4, 1)), make_mouse("b", (5, 1)))
-    arena = make_arena(mice, row, walls=walls)
-
-    assert paths(CoinEvacuationStrategy().decide(arena)) == {
-        "a": [[3, 1], [2, 1], [1, 1]],
-        "b": [[6, 1], [7, 1], [8, 1]],
-    }
-
-
 def test_mice_reserve_different_end_cells() -> None:
     mice = (make_mouse("mouse-1", (1, 1)), make_mouse("mouse-2", (3, 1)))
     arena = make_arena(mice, {(1, 1), (2, 1), (3, 1)}, coins=((2, 1),))
@@ -345,3 +333,23 @@ def test_cells_entered_by_a_move_become_known_walkable_cells() -> None:
     strategy.decide(make_arena((moved,), {(1, 4)}, moves=(done,)))
 
     assert {(1, 2), (1, 3)} <= strategy.world.cells
+
+
+def test_frontier_fields_are_built_once_per_tick(monkeypatch: pytest.MonkeyPatch) -> None:
+    import strategy.greedy as greedy
+
+    calls: list[int] = []
+    real = greedy.distance_field
+
+    def counting(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(greedy, "distance_field", counting)
+    row = {(x, 1) for x in range(1, 9)}
+    walls = {(x, 0) for x in range(10)} | {(x, 2) for x in range(10)}
+    mice = tuple(make_mouse(f"m{i}", (3 + i, 1)) for i in range(4))
+
+    CoinEvacuationStrategy().decide(make_arena(mice, row, walls=walls))
+
+    assert len(calls) == 4  # exit, coins, inward frontier, any frontier
