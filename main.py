@@ -178,6 +178,7 @@ def main() -> int:
         log.error("DATS_TICK_SECONDS is required to run the loop (see the game docs)")
         return 2
 
+    log.info("recording to %s", settings.record_path or "nowhere (DATS_RECORD_PATH is unset)")
     recorder = JsonlRecorder(settings.record_path) if settings.record_path else NullRecorder()
     api = GameApi(GameClient(settings, recorder=recorder))
     strategy = CoinEvacuationStrategy()
