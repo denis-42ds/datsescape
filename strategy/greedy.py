@@ -46,25 +46,23 @@ class CoinEvacuationStrategy:
         danger = ball_danger(world, state) | active_traps(world, state.turn_no)
         exit_field = distance_field(world, world.exits, blocked=danger)
         coin_field = distance_field(world, state.coins, blocked=danger, max_dist=COIN_RANGE)
+        explore = _ExploreFields.build(world, danger)
         occupied = {mouse.position for mouse in state.mice}
         occupied |= {enemy.unit.position for enemy in state.enemies}
         reserved: set[Point] = set()
-        claimed: list[Point] = []
         commands: list[dict[str, Any]] = []
         sent: dict[str, list[Point]] = {}
         idle: dict[str, str] = {}
 
         for mouse in sorted(state.mice, key=lambda m: m.id):
             forbidden = (occupied - {mouse.position}) | reserved | set(world.traps)
-            path = _plan(world, mouse, danger, forbidden, exit_field, coin_field, claimed)
+            path = _plan(world, mouse, danger, forbidden, exit_field, coin_field, explore)
             if not path:
-                idle[mouse.id] = _idle_reason(world, mouse, danger, claimed)
+                idle[mouse.id] = _idle_reason(world, mouse, danger)
                 continue
             reserved.add(path[-1])
-            claimed.append(path[-1])
             commands.append({"id": mouse.id, "path": [list(point) for point in path]})
             sent[mouse.id] = path
-
         self._sent = sent
 
         if idle and state.turn_no % IDLE_LOG_EVERY == 0:
@@ -136,6 +134,53 @@ def _coin_capacity(mouse: Mouse) -> int:
     return COIN_CAPACITY + (BELT_BONUS if mouse.equipment.belt else 0)
 
 
+class _ExploreFields:
+    """Distance fields to the frontier, built once per tick and shared by all mice."""
+
+    def __init__(self, inward: DistanceField, anywhere: DistanceField) -> None:
+        self.tiers = (inward, anywhere)
+
+    @classmethod
+    def build(cls, world: WorldMap, danger: set[Point]) -> "_ExploreFields":
+        frontier = list(world.frontier)
+        if not frontier:
+            return cls({}, {})
+        center = (world.size[0] // 2, world.size[1] // 2)
+        best = min(manhattan(cell, center) for cell in frontier)
+        inward = [c for c in frontier if manhattan(c, center) <= best + INWARD_SLACK]
+        return cls(
+            distance_field(world, inward, blocked=danger),
+            distance_field(world, frontier, blocked=danger),
+        )
+
+
+def _explore(
+    world: WorldMap,
+    mouse: Mouse,
+    danger: set[Point],
+    forbidden: set[Point],
+    explore: _ExploreFields,
+) -> list[Point]:
+    if mouse.position in world.frontier:
+        return _probe(world, mouse, danger, forbidden)
+    for field in explore.tiers:
+        path = descend(world, field, mouse.position, mouse.speed, forbidden_end=forbidden)
+        if path:
+            return path
+    return []
+
+
+def _idle_reason(world: WorldMap, mouse: Mouse, danger: set[Point]) -> str:
+    """Why a mouse got no command; used for diagnostics only."""
+    if mouse.position in danger:
+        return "in ball lane, no way out"
+    if not world.frontier:
+        return "no frontier"
+    if mouse.position in world.frontier:
+        return "probe blocked"
+    return "no route or end cell taken"
+
+
 def _plan(
     world: WorldMap,
     mouse: Mouse,
@@ -143,7 +188,7 @@ def _plan(
     forbidden: set[Point],
     exit_field: DistanceField,
     coin_field: DistanceField,
-    claimed: list[Point],
+    explore: "_ExploreFields",
 ) -> list[Point]:
     traps = set(world.traps)
     if mouse.position in danger or mouse.position in traps:
@@ -157,71 +202,7 @@ def _plan(
         path = descend(world, field, mouse.position, mouse.speed, forbidden_end=forbidden)
         if path:
             return path
-    return _explore(world, mouse, danger, forbidden, claimed)
-
-
-def _explore(
-    world: WorldMap,
-    mouse: Mouse,
-    danger: set[Point],
-    forbidden: set[Point],
-    claimed: list[Point],
-) -> list[Point]:
-    if mouse.position in world.frontier:
-        return _probe(world, mouse, danger, forbidden)
-    center = (world.size[0] // 2, world.size[1] // 2)
-    free = [
-        cell
-        for cell in world.frontier
-        if all(manhattan(cell, target) > CLAIM_RADIUS for target in claimed)
-    ]
-    for goals in _goal_tiers(free, list(world.frontier), center):
-        path = _route(world, mouse, goals, danger, forbidden)
-        if path:
-            return path
-    return []
-
-
-def _goal_tiers(free: list[Point], everything: list[Point], center: Point) -> list[list[Point]]:
-    """Goal sets from most to least wanted: inward free cells, free cells, any frontier cell."""
-    tiers: list[list[Point]] = []
-    if free:
-        best = min(manhattan(cell, center) for cell in free)
-        inward = [cell for cell in free if manhattan(cell, center) <= best + INWARD_SLACK]
-        tiers.append(inward)
-        if len(inward) < len(free):
-            tiers.append(free)
-    if len(everything) > len(free):
-        tiers.append(everything)
-    return tiers
-
-
-def _route(
-    world: WorldMap,
-    mouse: Mouse,
-    goals: list[Point],
-    danger: set[Point],
-    forbidden: set[Point],
-) -> list[Point]:
-    for limit in (FRONTIER_RANGE, None):
-        field = distance_field(world, goals, blocked=danger, max_dist=limit)
-        if mouse.position in field:
-            return descend(world, field, mouse.position, mouse.speed, forbidden_end=forbidden)
-    return []
-
-
-def _idle_reason(world: WorldMap, mouse: Mouse, danger: set[Point], claimed: list[Point]) -> str:
-    """Why a mouse got no command; used for diagnostics only."""
-    if mouse.position in danger:
-        return "in ball lane, no way out"
-    if not world.frontier:
-        return "no frontier"
-    if mouse.position in world.frontier:
-        return "probe blocked"
-    free = [c for c in world.frontier if all(manhattan(c, t) > CLAIM_RADIUS for t in claimed)]
-    if not free:
-        return "all frontier claimed"
-    return "no route or end cell taken"
+    return _explore(world, mouse, danger, forbidden, explore)
 
 
 def _probe(world: WorldMap, mouse: Mouse, danger: set[Point], forbidden: set[Point]) -> list[Point]:
