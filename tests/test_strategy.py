@@ -222,6 +222,18 @@ def test_probe_moves_elsewhere_after_a_wall_cut_the_path() -> None:
     assert paths(second) == {"mouse-1": [[2, 1], [3, 1], [4, 1]]}
 
 
+def test_probe_moves_elsewhere_after_a_spawn_entrance_cut_the_path() -> None:
+    strategy = CoinEvacuationStrategy()
+    mouse = make_mouse("mouse-1", (1, 1))
+    first = paths(strategy.decide(make_arena((mouse,), {(1, 1)})))
+    assert first == {"mouse-1": [[1, 2], [1, 3], [1, 4]]}
+
+    cut = MoveResult("mouse-1", "move", 3, 0, False, True, (1, 1), "right", "spawn")
+    second = strategy.decide(make_arena((mouse,), {(1, 1)}, moves=(cut,)))
+
+    assert paths(second) == {"mouse-1": [[2, 1], [3, 1], [4, 1]]}
+
+
 def test_idle_mouse_is_reported_with_a_reason(caplog) -> None:
     mouse = make_mouse("mouse-1", (1, 1))
     walls = {(0, 1), (2, 1), (1, 0), (1, 2)}
