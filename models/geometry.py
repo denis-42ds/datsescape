@@ -10,6 +10,7 @@ FACING_DELTA: dict[str, Point] = {
     "left": (-1, 0),
     "right": (1, 0),
 }
+_NEIGHBOUR_DELTAS = tuple(FACING_DELTA.values())  # up, down, left, right
 
 
 def step(point: Point, facing: str) -> Point:
@@ -23,7 +24,8 @@ def step(point: Point, facing: str) -> Point:
 
 def neighbours(point: Point) -> tuple[Point, ...]:
     """The four side-adjacent cells."""
-    return tuple(step(point, facing) for facing in FACING_DELTA)
+    x, y = point
+    return tuple((x + dx, y + dy) for dx, dy in _NEIGHBOUR_DELTAS)
 
 
 def manhattan(a: Point, b: Point) -> int:
