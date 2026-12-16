@@ -17,11 +17,13 @@ the squad, so run the commands that need an arena when you are ready for that.
 
 import argparse
 import json
+import re
 import statistics
 import sys
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime, tzinfo
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -41,6 +43,7 @@ STEP_KINDS: tuple[tuple[str, str | None], ...] = (
     ("facing_path", "east"),
     ("diagonal", None),
 )
+_FRACTION = re.compile(r"(\.\d{6})\d+")
 
 
 @dataclass(frozen=True)
@@ -305,8 +308,56 @@ def cmd_send(ctx: Ctx, args: argparse.Namespace) -> None:
     print_state(wait_for_turn_after(ctx, arena["turnNo"]))
 
 
+def parse_time(value: str) -> datetime:
+    """Parse a UTC timestamp; the server sends nanoseconds, so cut the fraction to 6 digits."""
+    return datetime.fromisoformat(_FRACTION.sub(r"\1", value).replace("Z", "+00:00"))
+
+
+def _clock(moment: datetime, tz: tzinfo | None) -> str:
+    return moment.astimezone(tz).strftime("%H:%M:%S")
+
+
+def describe_rounds(body: Any, tz: tzinfo | None = None) -> list[str]:
+    """Summarize GET /api/rounds: the active round and when the next one starts.
+
+    Assumes rounds run back to back (seen on the test server), so the next round starts at
+    the active round's `endAt`. Times are shown in `tz` (local time by default).
+    """
+    if not isinstance(body, dict) or not isinstance(body.get("rounds"), list):
+        return ["unexpected /api/rounds body"]
+    try:
+        now = parse_time(body["now"])
+        rounds = [item for item in body["rounds"] if isinstance(item, dict)]
+        lines = [f"server time {_clock(now, tz)}"]
+        active = [item for item in rounds if item.get("status") == "active"]
+        if active:
+            current = active[-1]
+            start, end = parse_time(current["startAt"]), parse_time(current["endAt"])
+            left = int((end - now).total_seconds())
+            lines.append(
+                f"active {current['name']}: {_clock(start, tz)} - {_clock(end, tz)}, "
+                f"{int((now - start).total_seconds())} s in, {left} s left"
+            )
+            lines.append(f"next round starts in {left} s at {_clock(end, tz)}")
+            return lines
+        upcoming = sorted(start for item in rounds if (start := parse_time(item["startAt"])) > now)
+        if upcoming:
+            wait = int((upcoming[0] - now).total_seconds())
+            lines.append(f"no active round; next starts in {wait} s at {_clock(upcoming[0], tz)}")
+        else:
+            lines.append("no active or upcoming round in the response")
+        return lines
+    except (KeyError, ValueError, TypeError) as exc:
+        return [f"cannot read /api/rounds: {exc!r}"]
+
+
 def cmd_rounds(ctx: Ctx, args: argparse.Namespace) -> None:
-    show("GET /api/rounds", ctx.call("GET", "/api/rounds"))
+    """Show the active round and the next start (--raw: the response body)."""
+    result = ctx.call("GET", "/api/rounds")
+    if args.raw or result.status != 200:
+        show("GET /api/rounds", result)
+        return
+    print("\n".join(describe_rounds(result.body)))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -320,7 +371,8 @@ def build_parser() -> argparse.ArgumentParser:
         return sub
 
     add("auth", cmd_auth)
-    add("rounds", cmd_rounds)
+    rounds = add("rounds", cmd_rounds)
+    rounds.add_argument("--raw", action="store_true", help="print the raw response body")
     poll = add("poll", cmd_poll)
     poll.add_argument("--count", type=int, default=10)
     poll.add_argument("--interval", type=float, default=0.5)
