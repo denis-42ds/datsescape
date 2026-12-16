@@ -99,3 +99,13 @@ def test_mark_trap_keeps_the_latest_turn_and_reset_clears_it() -> None:
     world.reset("r2")
 
     assert world.traps == {}
+
+
+def test_mark_walkable_adds_a_cell_and_keeps_walls_walls() -> None:
+    world = WorldMap(round_id="r", size=(5, 5), cells={(1, 1)}, walls={(2, 1)})
+
+    world.mark_walkable((1, 2))
+    world.mark_walkable((2, 1))
+
+    assert (1, 2) in world.cells
+    assert (2, 1) not in world.cells
