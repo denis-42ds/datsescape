@@ -22,11 +22,10 @@ IDLE_LOG_EVERY = 10  # turns between idle summaries
 COIN_RANGE = 16  # steps; farther coins are ignored
 COIN_CAPACITY = 5
 BELT_BONUS = 2
-CLAIM_RADIUS = 6  # frontier cells this close to another mouse's target are left to it
-FRONTIER_RANGE = 80  # first search radius; unlimited only when nothing is found
 TRAP_SAFE_TURNS = 4  # the server disables a fired trap for 5 more turns; keep a margin of one
 CUT_REASONS = frozenset({"wall", "spawn"})  # the server cut the path before this cell
 INWARD_SLACK = 60  # frontier cells this close to the most central one are explored first
+HEAL_AT_OR_BELOW_HP = 50  # a hatch kills at 50 HP or less (docs: max HP is 100)
 
 
 class CoinEvacuationStrategy:
@@ -55,6 +54,9 @@ class CoinEvacuationStrategy:
         idle: dict[str, str] = {}
 
         for mouse in sorted(state.mice, key=lambda m: m.id):
+            if _should_heal(mouse, danger, world):
+                commands.append({"id": mouse.id, "heal": 1})
+                continue
             forbidden = (occupied - {mouse.position}) | reserved | set(world.traps)
             path = _plan(world, mouse, danger, forbidden, exit_field, coin_field, explore)
             if not path:
@@ -134,6 +136,13 @@ def _coin_capacity(mouse: Mouse) -> int:
     return COIN_CAPACITY + (BELT_BONUS if mouse.equipment.belt else 0)
 
 
+def _should_heal(mouse: Mouse, danger: set[Point], world: WorldMap) -> bool:
+    """Eat one cheese when one more hit would kill, unless the mouse must flee first."""
+    if mouse.hp > HEAL_AT_OR_BELOW_HP or mouse.pocket.cheese <= 0:
+        return False
+    return mouse.position not in danger and mouse.position not in world.traps
+
+
 class _ExploreFields:
     """Distance fields to the frontier, built once per tick and shared by all mice."""
 
@@ -188,7 +197,7 @@ def _plan(
     forbidden: set[Point],
     exit_field: DistanceField,
     coin_field: DistanceField,
-    explore: "_ExploreFields",
+    explore: _ExploreFields,
 ) -> list[Point]:
     traps = set(world.traps)
     if mouse.position in danger or mouse.position in traps:
