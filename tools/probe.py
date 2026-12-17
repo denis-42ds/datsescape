@@ -345,7 +345,10 @@ def describe_rounds(body: Any, tz: tzinfo | None = None) -> list[str]:
             wait = int((upcoming[0] - now).total_seconds())
             lines.append(f"no active round; next starts in {wait} s at {_clock(upcoming[0], tz)}")
         else:
-            lines.append("no active or upcoming round in the response")
+            lines.append(
+                "no active or upcoming round in the response (the list may be stale; "
+                "try: python -m tools.rounds)"
+            )
         return lines
     except (KeyError, ValueError, TypeError) as exc:
         return [f"cannot read /api/rounds: {exc!r}"]
