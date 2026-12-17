@@ -3,7 +3,7 @@
 Algorithmic Python bot for the DatsEscape gamethon (HTTP + JSON game server).
 The competition is over; the bot is being improved on the test server (`https://games-test.datsteam.dev`).
 
-**📊 [Game statistics](https://gamethon.datsteam.dev/datsescape/stats)  ·  🔌 [Swagger](https://games.datsteam.dev/static/ratrace/docs/openapi)**
+**📊 [Game statistics](https://gamethon.datsteam.dev/datsescape/stats)  ·  🔌 [Swagger](https://games.datsteam.dev/static/ratrace/docs/openapi)  ·  🎖️ [Certificate: 368 / 788](https://drive.google.com/file/d/14UtVOJp0HsbtJRcDRbUVj9kvqA-S74Wg/view?usp=sharing)**
 
 ## Setup
 
@@ -45,6 +45,21 @@ One line, as used in practice:
 ```bash
 git status -s && git diff --check && ruff check . && ruff format --check . && pytest
 ```
+
+## Round clock
+
+Rounds run back to back, 1350 s each. To see the current round and when the next one starts
+(no token or network needed, times are local):
+
+```bash
+python -m tools.rounds                      # now
+python -m tools.rounds --at 2026-12-17T12:02:40Z
+```
+
+The grid is an observation of the test server: `GET /api/rounds` stopped listing new rounds
+(its list ends at round 344), while the computed number matches the site. Start the bot 10-20
+seconds before the printed time and stop it with Ctrl+C a few seconds before the round ends,
+otherwise the recording mixes two rounds.
 
 ## Running the bot
 
