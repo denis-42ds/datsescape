@@ -19,17 +19,19 @@ def make_mouse(
     position: tuple[int, int],
     *,
     coins: int = 0,
+    cheese: int = 0,
+    hp: int = 100,
     speed: int = 3,
 ) -> Mouse:
     return Mouse(
         id=mouse_id,
         position=position,
         facing="right",
-        hp=100,
+        hp=hp,
         speed=speed,
         immunity_turns=0,
         dash_cooldown=0,
-        pocket=Pocket(coins=coins),
+        pocket=Pocket(coins=coins, cheese=cheese),
         equipment=Equipment(),
     )
 
@@ -353,3 +355,35 @@ def test_frontier_fields_are_built_once_per_tick(monkeypatch: pytest.MonkeyPatch
     CoinEvacuationStrategy().decide(make_arena(mice, row, walls=walls))
 
     assert len(calls) == 4  # exit, coins, inward frontier, any frontier
+
+
+def test_wounded_mouse_with_cheese_heals_instead_of_walking() -> None:
+    mouse = make_mouse("mouse-1", (1, 1), hp=50, cheese=1)
+    arena = make_arena((mouse,), {(1, 1), (2, 1)}, coins=((2, 1),))
+
+    result = CoinEvacuationStrategy().decide(arena)
+
+    assert result is not None
+    assert result["mice"] == [{"id": "mouse-1", "heal": 1}]
+
+
+def test_healthy_mouse_keeps_its_cheese() -> None:
+    mouse = make_mouse("mouse-1", (1, 1), hp=100, cheese=1)
+    arena = make_arena((mouse,), {(1, 1), (2, 1)}, coins=((2, 1),))
+
+    assert paths(CoinEvacuationStrategy().decide(arena)) == {"mouse-1": [[2, 1]]}
+
+
+def test_wounded_mouse_without_cheese_keeps_walking() -> None:
+    mouse = make_mouse("mouse-1", (1, 1), hp=25)
+    arena = make_arena((mouse,), {(1, 1), (2, 1)}, coins=((2, 1),))
+
+    assert paths(CoinEvacuationStrategy().decide(arena)) == {"mouse-1": [[2, 1]]}
+
+
+def test_wounded_mouse_in_a_ball_lane_flees_before_healing() -> None:
+    lane = {(5, y) for y in range(10)} | {(6, 4)}
+    mouse = make_mouse("mouse-1", (5, 4), hp=25, cheese=1)
+    arena = make_arena((mouse,), lane, balls=(Ball((5, 2), "down"),))
+
+    assert paths(CoinEvacuationStrategy().decide(arena)) == {"mouse-1": [[6, 4]]}
