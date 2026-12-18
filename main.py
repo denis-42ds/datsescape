@@ -24,6 +24,7 @@ S = TypeVar("S")
 C = TypeVar("C")
 
 RETRY_PAUSE_S = 0.2  # sleep between attempts until the turn clock is known
+STATS_EVERY = 100  # ticks between loop stats lines
 
 
 @dataclass
@@ -81,6 +82,8 @@ def run_loop(
                         tick_seconds,
                     )
         stats.ticks += 1
+        if stats.ticks % STATS_EVERY == 0:
+            log.info("loop stats: %s", stats)
         sleep(pacer.delay_to_next_turn(RETRY_PAUSE_S))
     return stats
 
