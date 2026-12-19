@@ -1,13 +1,11 @@
 import logging
-import math
 from typing import Any
 
 import pytest
 
 from models.arena import Arena, Ball, Equipment, Mouse, MoveResult, Pocket
-from models.world import WorldMap
 from strategy.base import NoopStrategy
-from strategy.greedy import CoinEvacuationStrategy, _angular_gap, _ExploreFields
+from strategy.greedy import CoinEvacuationStrategy
 from strategy.pathing import DistanceField
 
 SEALED_ROW = {(x, 1) for x in range(1, 7)}
@@ -303,18 +301,14 @@ def test_trap_report_next_to_a_ball_is_not_recorded() -> None:
     assert strategy.world.traps == {}
 
 
-def test_prefers_the_more_central_frontier_over_a_nearer_one(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr("strategy.greedy.INWARD_SLACK", 0)
-    monkeypatch.setattr("strategy.greedy.SECTOR_SPREAD", 0)
+def test_walks_to_the_nearest_frontier_by_path() -> None:
     row = {(x, 5) for x in range(1, 9)}
     walls = {(x, y) for x in range(10) for y in (4, 6)}
     mouse = make_mouse("mouse-1", (2, 5))
     arena = make_arena((mouse,), row, walls=walls)
 
-    # Frontier cells are (1, 5) [4 from the center, 1 step away] and (8, 5) [3 from it].
-    assert paths(CoinEvacuationStrategy().decide(arena)) == {"mouse-1": [[3, 5], [4, 5], [5, 5]]}
+    # Frontier cells are (1, 5) [1 step away] and (8, 5) [6 steps away, closer to the center].
+    assert paths(CoinEvacuationStrategy().decide(arena)) == {"mouse-1": [[1, 5]]}
 
 
 def test_second_mouse_still_heads_for_a_frontier_claimed_by_the_first() -> None:
@@ -342,9 +336,7 @@ def test_cells_entered_by_a_move_become_known_walkable_cells() -> None:
     assert {(1, 2), (1, 3)} <= strategy.world.cells
 
 
-def test_frontier_fields_are_built_lazily_not_per_mouse_and_tier(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_distance_fields_are_built_once_per_tick(monkeypatch: pytest.MonkeyPatch) -> None:
     import strategy.greedy as greedy
 
     calls: list[int] = []
@@ -361,8 +353,7 @@ def test_frontier_fields_are_built_lazily_not_per_mouse_and_tier(
 
     CoinEvacuationStrategy().decide(make_arena(mice, row, walls=walls))
 
-    # exit + coins, at most one wedge field per mouse, two shared fields (was 21 per tick)
-    assert len(calls) <= 8
+    assert len(calls) == 3  # exit, coins, frontier
 
 
 def test_wounded_mouse_with_cheese_heals_instead_of_walking() -> None:
@@ -395,42 +386,3 @@ def test_wounded_mouse_in_a_ball_lane_flees_before_healing() -> None:
     arena = make_arena((mouse,), lane, balls=(Ball((5, 2), "down"),))
 
     assert paths(CoinEvacuationStrategy().decide(arena)) == {"mouse-1": [[6, 4]]}
-
-
-def test_angular_gap_wraps_around_pi() -> None:
-    assert _angular_gap(math.pi - 0.1, -math.pi + 0.1) == pytest.approx(0.2)
-
-
-def test_each_slot_explores_toward_its_own_wedge() -> None:
-    # Center (5, 5); frontier cells at -45 and +45 degrees from the spawn direction (0).
-    world = WorldMap(
-        round_id="r",
-        size=(10, 10),
-        cells={(9, y) for y in range(1, 10)},
-        frontier={(9, 1), (9, 9)},
-    )
-    fields = _ExploreFields(world, set(), 0.0, 2)
-
-    assert fields.fields_for(0)[0][(9, 1)] == 0
-    assert fields.fields_for(1)[0][(9, 9)] == 0
-
-
-def test_slots_stay_stable_when_a_mouse_dies() -> None:
-    strategy = CoinEvacuationStrategy()
-    cells = {(1, 1), (2, 1), (3, 1)}
-    trio = tuple(make_mouse(name, (i + 1, 1)) for i, name in enumerate("abc"))
-    strategy.decide(make_arena(trio, cells))
-
-    strategy.decide(make_arena((trio[0], trio[2]), cells))
-
-    assert strategy._slots == {"a": 0, "b": 1, "c": 2}
-
-
-def test_spawn_direction_is_reset_when_the_squad_is_gone() -> None:
-    strategy = CoinEvacuationStrategy()
-    strategy.decide(make_arena((make_mouse("a", (1, 1)),), {(1, 1)}))
-    assert strategy._anchor is not None
-
-    strategy.decide(make_arena((), set()))
-
-    assert strategy._anchor is None
