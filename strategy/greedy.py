@@ -1,9 +1,7 @@
 """Evacuation, coin collection and exploration on top of the shared WorldMap."""
 
 import logging
-import math
 from collections import Counter
-from collections.abc import Sequence
 from typing import Any
 
 from models.arena import Arena, Mouse, MoveResult
@@ -26,36 +24,27 @@ COIN_CAPACITY = 5
 BELT_BONUS = 2
 TRAP_SAFE_TURNS = 4  # the server disables a fired trap for 5 more turns; keep a margin of one
 CUT_REASONS = frozenset({"wall", "spawn"})  # the server cut the path before this cell
-INWARD_SLACK = 60  # frontier cells this close to the most central one are explored first
 HEAL_AT_OR_BELOW_HP = 50  # a hatch kills at 50 HP or less (docs: max HP is 100)
-TAU = 2 * math.pi
-SECTOR_SPREAD = TAU / 3  # total angle the squad fans out over, around the spawn direction
-SECTOR_OVERLAP = 1.5  # neighbouring wedges overlap, so a wedge is rarely empty
 
 
 class CoinEvacuationStrategy:
-    """Go to the exit when known, else take nearby coins, else explore the frontier."""
+    """Go to the exit when known, else take nearby coins, else explore the nearest frontier."""
 
     def __init__(self) -> None:
         self.world = WorldMap()
         self._sent: dict[str, list[Point]] = {}
-        self._round_id: str | None = None
-        self._slots: dict[str, int] = {}
-        self._anchor: float | None = None  # spawn direction of the current sortie
 
     def decide(self, state: Arena) -> dict[str, Any] | None:
         world = self.world
         world.update(state)
         self._learn_from_moves(state)
         if not state.mice:
-            self._anchor = None
             return None
-        self._track_squad(state)
 
         danger = ball_danger(world, state) | active_traps(world, state.turn_no)
         exit_field = distance_field(world, world.exits, blocked=danger)
         coin_field = distance_field(world, state.coins, blocked=danger, max_dist=COIN_RANGE)
-        explore = _ExploreFields(world, danger, self._anchor, len(self._slots))
+        frontier_field = distance_field(world, world.frontier, blocked=danger)
         occupied = {mouse.position for mouse in state.mice}
         occupied |= {enemy.unit.position for enemy in state.enemies}
         reserved: set[Point] = set()
@@ -68,8 +57,7 @@ class CoinEvacuationStrategy:
                 commands.append({"id": mouse.id, "heal": 1})
                 continue
             forbidden = (occupied - {mouse.position}) | reserved | set(world.traps)
-            slot = self._slots[mouse.id]
-            path = _plan(world, mouse, slot, danger, forbidden, exit_field, coin_field, explore)
+            path = _plan(world, mouse, danger, forbidden, exit_field, coin_field, frontier_field)
             if not path:
                 idle[mouse.id] = _idle_reason(world, mouse, danger)
                 continue
@@ -90,17 +78,6 @@ class CoinEvacuationStrategy:
         if not commands:
             return None
         return {"roundId": state.round_id, "turnNo": state.turn_no, "mice": commands}
-
-    def _track_squad(self, state: Arena) -> None:
-        """Keep stable exploration slots and the spawn direction of the current sortie."""
-        if state.round_id != self._round_id:
-            self._round_id = state.round_id
-            self._slots.clear()
-            self._anchor = None
-        for mouse in sorted(state.mice, key=lambda m: m.id):
-            self._slots.setdefault(mouse.id, len(self._slots))
-        if self._anchor is None:
-            self._anchor = _squad_angle(state.mice, _center(self.world))
 
     def _learn_from_moves(self, state: Arena) -> None:
         """Learn walls and traps from the last turn's results (moves[] is for turn - 1)."""
@@ -169,95 +146,17 @@ def _center(world: WorldMap) -> Point:
     return (world.size[0] // 2, world.size[1] // 2)
 
 
-def _angle(point: Point, center: Point) -> float:
-    return math.atan2(point[1] - center[1], point[0] - center[0])
-
-
-def _angular_gap(a: float, b: float) -> float:
-    """Smallest absolute difference of two angles, in [0, pi]."""
-    gap = abs(a - b) % TAU
-    return min(gap, TAU - gap)
-
-
-def _squad_angle(mice: Sequence[Mouse], center: Point) -> float:
-    """Direction of the squad centroid as seen from the map center."""
-    x = sum(mouse.position[0] for mouse in mice) / len(mice)
-    y = sum(mouse.position[1] for mouse in mice) / len(mice)
-    return math.atan2(y - center[1], x - center[0])
-
-
-class _ExploreFields:
-    """Frontier distance fields, built lazily once per tick and shared by all mice.
-
-    Each mouse slot has a wedge around the spawn direction; the wedge field comes first,
-    then the shared inward-frontier and any-frontier fields.
-    """
-
-    def __init__(
-        self, world: WorldMap, danger: set[Point], anchor: float | None, slot_count: int
-    ) -> None:
-        self._world = world
-        self._danger = danger
-        self._anchor = anchor
-        self._slot_count = max(slot_count, 1)
-        self._center = _center(world)
-        self._frontier = list(world.frontier)
-        self._wedges: dict[int, DistanceField] = {}
-        self._shared: list[DistanceField] | None = None
-
-    def fields_for(self, slot: int) -> list[DistanceField]:
-        if slot not in self._wedges:
-            self._wedges[slot] = self._build_wedge(slot)
-        wedge = self._wedges[slot]
-        return ([wedge] if wedge else []) + self._shared_fields()
-
-    def _build_wedge(self, slot: int) -> DistanceField:
-        if SECTOR_SPREAD <= 0 or self._anchor is None or not self._frontier:
-            return {}
-        step = SECTOR_SPREAD / self._slot_count
-        target = self._anchor + (slot - (self._slot_count - 1) / 2) * step
-        half = step * SECTOR_OVERLAP / 2
-        goals = [
-            cell
-            for cell in self._frontier
-            if _angular_gap(_angle(cell, self._center), target) <= half
-        ]
-        return self._inward_field(goals)
-
-    def _shared_fields(self) -> list[DistanceField]:
-        if self._shared is None:
-            if self._frontier:
-                self._shared = [
-                    self._inward_field(self._frontier),
-                    distance_field(self._world, self._frontier, blocked=self._danger),
-                ]
-            else:
-                self._shared = []
-        return self._shared
-
-    def _inward_field(self, goals: list[Point]) -> DistanceField:
-        if not goals:
-            return {}
-        best = min(manhattan(cell, self._center) for cell in goals)
-        inward = [c for c in goals if manhattan(c, self._center) <= best + INWARD_SLACK]
-        return distance_field(self._world, inward, blocked=self._danger)
-
-
 def _explore(
     world: WorldMap,
     mouse: Mouse,
-    slot: int,
     danger: set[Point],
     forbidden: set[Point],
-    explore: _ExploreFields,
+    frontier_field: DistanceField,
 ) -> list[Point]:
+    """Probe from a frontier cell, otherwise walk to the nearest frontier by path."""
     if mouse.position in world.frontier:
         return _probe(world, mouse, danger, forbidden)
-    for field in explore.fields_for(slot):
-        path = descend(world, field, mouse.position, mouse.speed, forbidden_end=forbidden)
-        if path:
-            return path
-    return []
+    return descend(world, frontier_field, mouse.position, mouse.speed, forbidden_end=forbidden)
 
 
 def _idle_reason(world: WorldMap, mouse: Mouse, danger: set[Point]) -> str:
@@ -274,12 +173,11 @@ def _idle_reason(world: WorldMap, mouse: Mouse, danger: set[Point]) -> str:
 def _plan(
     world: WorldMap,
     mouse: Mouse,
-    slot: int,
     danger: set[Point],
     forbidden: set[Point],
     exit_field: DistanceField,
     coin_field: DistanceField,
-    explore: _ExploreFields,
+    frontier_field: DistanceField,
 ) -> list[Point]:
     traps = set(world.traps)
     if mouse.position in danger or mouse.position in traps:
@@ -293,7 +191,7 @@ def _plan(
         path = descend(world, field, mouse.position, mouse.speed, forbidden_end=forbidden)
         if path:
             return path
-    return _explore(world, mouse, slot, danger, forbidden, explore)
+    return _explore(world, mouse, danger, forbidden, frontier_field)
 
 
 def _probe(world: WorldMap, mouse: Mouse, danger: set[Point], forbidden: set[Point]) -> list[Point]:
