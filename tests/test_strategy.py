@@ -75,6 +75,12 @@ def paths(result: dict | None) -> dict[str, list[list[int]]]:
     return {cmd["id"]: cmd["path"] for cmd in result["mice"]}
 
 
+def aged(strategy: CoinEvacuationStrategy) -> CoinEvacuationStrategy:
+    """A strategy whose sortie began long ago, so followers act as followers."""
+    strategy._sortie_start = -100
+    return strategy
+
+
 def test_collects_nearest_visible_coin() -> None:
     mouse = make_mouse("mouse-1", (1, 1))
     arena = make_arena(
@@ -162,7 +168,7 @@ def test_mice_reserve_different_end_cells() -> None:
     mice = (make_mouse("mouse-1", (1, 1)), make_mouse("mouse-2", (3, 1)))
     arena = make_arena(mice, {(1, 1), (2, 1), (3, 1)}, coins=((2, 1),))
 
-    assert paths(CoinEvacuationStrategy().decide(arena)) == {"mouse-1": [[2, 1]]}
+    assert paths(aged(CoinEvacuationStrategy()).decide(arena)) == {"mouse-1": [[2, 1]]}
 
 
 def test_scout_passes_through_a_follower_but_does_not_stop_on_it() -> None:
@@ -170,7 +176,7 @@ def test_scout_passes_through_a_follower_but_does_not_stop_on_it() -> None:
     arena = make_arena(mice, {(1, 1), (2, 1), (3, 1), (4, 1)}, coins=((4, 1),))
 
     # mouse-2 is a follower one step behind the scout, inside FOLLOW_GAP, so it waits
-    assert paths(CoinEvacuationStrategy().decide(arena)) == {
+    assert paths(aged(CoinEvacuationStrategy()).decide(arena)) == {
         "mouse-1": [[2, 1], [3, 1], [4, 1]],
     }
 
@@ -268,7 +274,7 @@ def test_disabled_hatch_can_be_crossed_but_an_active_one_seals_the_corridor() ->
     first = make_arena(
         (mouse,), SEALED_ROW, coins=((6, 1),), walls=SEALED_WALLS, moves=(trap_move((3, 1)),)
     )
-    later = make_arena((mouse,), SEALED_ROW, coins=((6, 1),), walls=SEALED_WALLS, turn_no=20)
+    later = make_arena((mouse,), SEALED_ROW, coins=((6, 1),), walls=SEALED_WALLS, turn_no=30)
 
     assert paths(strategy.decide(first)) == {"mouse-1": [[2, 1], [3, 1], [4, 1]]}
     assert strategy.decide(later) is None
@@ -317,7 +323,7 @@ def test_follower_close_to_the_scout_waits() -> None:
     mice = (make_mouse("a", (1, 1)), make_mouse("b", (2, 1)))
     arena = make_arena(mice, row, walls=walls)
 
-    assert paths(CoinEvacuationStrategy().decide(arena)) == {"a": [[2, 1], [3, 1], [4, 1]]}
+    assert paths(aged(CoinEvacuationStrategy()).decide(arena)) == {"a": [[2, 1], [3, 1], [4, 1]]}
 
 
 def test_cells_entered_by_a_move_become_known_walkable_cells() -> None:
@@ -386,7 +392,7 @@ def test_wounded_mouse_in_a_ball_lane_flees_before_healing() -> None:
 
 
 def test_follower_walks_the_trail_and_stops_at_the_gap() -> None:
-    strategy = CoinEvacuationStrategy()
+    strategy = aged(CoinEvacuationStrategy())
     strategy.world.round_id = "round-1"  # keep the prefilled trail
     strategy.world.trail.update(ROW)
     mice = (make_mouse("a", (9, 1)), make_mouse("b", (1, 1)))
@@ -398,7 +404,7 @@ def test_follower_walks_the_trail_and_stops_at_the_gap() -> None:
 
 
 def test_follower_explores_on_its_own_when_cut_off_from_the_trail() -> None:
-    strategy = CoinEvacuationStrategy()
+    strategy = aged(CoinEvacuationStrategy())
     mice = (make_mouse("a", (1, 1)), make_mouse("b", (3, 1)))
     arena = make_arena(mice, {(1, 1), (3, 1)})
 
@@ -420,3 +426,37 @@ def test_scout_is_the_mouse_with_a_cap_and_is_replaced_when_it_dies() -> None:
 
     strategy.decide(make_arena((pair[0],), cells))
     assert strategy._scout == "a"
+
+
+def test_everyone_explores_right_after_the_sortie_begins() -> None:
+    row = {(x, 1) for x in range(1, 6)}
+    walls = {(x, 0) for x in range(7)} | {(x, 2) for x in range(7)} | {(0, 1)}
+    mice = (make_mouse("a", (1, 1)), make_mouse("b", (2, 1)))
+    strategy = CoinEvacuationStrategy()
+
+    result = paths(strategy.decide(make_arena(mice, row, walls=walls)))
+
+    assert set(result) == {"a", "b"}
+
+
+def test_boxed_in_squad_still_tries_to_leave_at_spawn() -> None:
+    mice = (make_mouse("a", (5, 5)),)
+    arena = make_arena(mice, cells={(5, 5), (5, 6), (4, 5), (6, 5)}, walls={(5, 4)})
+
+    result = paths(CoinEvacuationStrategy().decide(arena))
+
+    assert result["a"]
+
+
+def test_blind_step_does_not_walk_through_an_active_hatch() -> None:
+    strategy = CoinEvacuationStrategy()
+    mouse = make_mouse("mouse-1", (1, 1))
+    first = make_arena(
+        (mouse,), SEALED_ROW, coins=((6, 1),), walls=SEALED_WALLS, moves=(trap_move((3, 1)),)
+    )
+    strategy.decide(first)
+    later = make_arena((mouse,), SEALED_ROW, coins=((6, 1),), walls=SEALED_WALLS, turn_no=20)
+
+    result = strategy.decide(later)
+
+    assert result is None or all([3, 1] not in cmd["path"] for cmd in result["mice"])

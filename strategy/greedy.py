@@ -28,6 +28,7 @@ CUT_REASONS = frozenset({"wall", "spawn"})  # the server cut the path before thi
 HEAL_AT_OR_BELOW_HP = 50  # a hatch kills at 50 HP or less (docs: max HP is 100)
 FOLLOW_GAP = 6  # followers stay this many trail steps behind the scout
 FOLLOW_PATIENCE = 3  # turns a follower waits for a trail route before exploring on its own
+SPAWN_SOLO_TURNS = 12  # everyone explores on their own right after a sortie begins
 
 
 class CoinEvacuationStrategy:
@@ -38,13 +39,18 @@ class CoinEvacuationStrategy:
         self._sent: dict[str, list[Point]] = {}
         self._scout: str | None = None
         self._lost: dict[str, int] = {}  # consecutive turns a follower had no trail route
+        self._sortie_start: int | None = None
 
     def decide(self, state: Arena) -> dict[str, Any] | None:
         world = self.world
         world.update(state)
         self._learn_from_moves(state)
         if not state.mice:
+            self._sortie_start = None
             return None
+        if self._sortie_start is None:
+            self._sortie_start = state.turn_no
+        solo = state.turn_no - self._sortie_start < SPAWN_SOLO_TURNS
         scout = self._pick_scout(state.mice)
 
         danger = ball_danger(world, state) | active_traps(world, state.turn_no)
@@ -71,7 +77,7 @@ class CoinEvacuationStrategy:
                 commands.append({"id": mouse.id, "heal": 1})
                 continue
             forbidden = (occupied - {mouse.position}) | reserved | set(world.traps)
-            if mouse.id == scout.id:
+            if solo or mouse.id == scout.id:
                 path = _plan(
                     world, mouse, danger, forbidden, exit_field, coin_field, frontier_field
                 )
@@ -88,6 +94,9 @@ class CoinEvacuationStrategy:
                     frontier_field,
                     trail_field,
                 )
+            if not path and solo:
+                blocked_cells = danger | set(world.traps)
+                path = _blind_step(world, mouse, state.turn_no, blocked_cells, forbidden)
             if not path:
                 continue
             reserved.add(path[-1])
@@ -295,3 +304,26 @@ def _probe(world: WorldMap, mouse: Mouse, danger: set[Point], forbidden: set[Poi
             break
         path.append(cell)
     return trim_end(path, forbidden)
+
+
+def _blind_step(
+    world: WorldMap, mouse: Mouse, turn: int, danger: set[Point], forbidden: set[Point]
+) -> list[Point]:
+    """
+    Last resort at spawn: walk a straight line into unknown cells; the server cuts it at walls.
+    """
+    order = ((0, 1), (-1, 0), (1, 0), (0, -1))
+    start = (turn + sum(map(ord, mouse.id))) % len(order)
+    for offset in range(len(order)):
+        dx, dy = order[(start + offset) % len(order)]
+        path: list[Point] = []
+        cell = mouse.position
+        for _ in range(mouse.speed):
+            cell = (cell[0] + dx, cell[1] + dy)
+            if not world.in_bounds(cell) or cell in world.walls or cell in danger:
+                break
+            path.append(cell)
+        path = trim_end(path, forbidden)
+        if path:
+            return path
+    return []
