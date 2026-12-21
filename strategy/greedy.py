@@ -2,6 +2,7 @@
 
 import logging
 from collections import Counter
+from collections.abc import Sequence
 from typing import Any
 
 from models.arena import Arena, Mouse, MoveResult
@@ -25,14 +26,18 @@ BELT_BONUS = 2
 TRAP_SAFE_TURNS = 4  # the server disables a fired trap for 5 more turns; keep a margin of one
 CUT_REASONS = frozenset({"wall", "spawn"})  # the server cut the path before this cell
 HEAL_AT_OR_BELOW_HP = 50  # a hatch kills at 50 HP or less (docs: max HP is 100)
+FOLLOW_GAP = 6  # followers stay this many trail steps behind the scout
+FOLLOW_PATIENCE = 3  # turns a follower waits for a trail route before exploring on its own
 
 
 class CoinEvacuationStrategy:
-    """Go to the exit when known, else take nearby coins, else explore the nearest frontier."""
+    """One scout explores the nearest frontier; the others follow its safe trail."""
 
     def __init__(self) -> None:
         self.world = WorldMap()
         self._sent: dict[str, list[Point]] = {}
+        self._scout: str | None = None
+        self._lost: dict[str, int] = {}  # consecutive turns a follower had no trail route
 
     def decide(self, state: Arena) -> dict[str, Any] | None:
         world = self.world
@@ -40,11 +45,20 @@ class CoinEvacuationStrategy:
         self._learn_from_moves(state)
         if not state.mice:
             return None
+        scout = self._pick_scout(state.mice)
 
         danger = ball_danger(world, state) | active_traps(world, state.turn_no)
         exit_field = distance_field(world, world.exits, blocked=danger)
         coin_field = distance_field(world, state.coins, blocked=danger, max_dist=COIN_RANGE)
         frontier_field = distance_field(world, world.frontier, blocked=danger)
+        trail_field: DistanceField = {}
+        if len(state.mice) > 1:
+            trail_field = distance_field(
+                world,
+                [scout.position],
+                blocked=danger - {scout.position},
+                allowed=world.trail,
+            )
         occupied = {mouse.position for mouse in state.mice}
         occupied |= {enemy.unit.position for enemy in state.enemies}
         reserved: set[Point] = set()
@@ -52,14 +66,29 @@ class CoinEvacuationStrategy:
         sent: dict[str, list[Point]] = {}
         idle: dict[str, str] = {}
 
-        for mouse in sorted(state.mice, key=lambda m: m.id):
+        for mouse in sorted(state.mice, key=lambda m: (m.id != scout.id, m.id)):
             if _should_heal(mouse, danger, world):
                 commands.append({"id": mouse.id, "heal": 1})
                 continue
             forbidden = (occupied - {mouse.position}) | reserved | set(world.traps)
-            path = _plan(world, mouse, danger, forbidden, exit_field, coin_field, frontier_field)
+            if mouse.id == scout.id:
+                path = _plan(
+                    world, mouse, danger, forbidden, exit_field, coin_field, frontier_field
+                )
+                if not path:
+                    idle[mouse.id] = _idle_reason(world, mouse, danger)
+            else:
+                path = self._follow(
+                    world,
+                    mouse,
+                    danger,
+                    forbidden,
+                    exit_field,
+                    coin_field,
+                    frontier_field,
+                    trail_field,
+                )
             if not path:
-                idle[mouse.id] = _idle_reason(world, mouse, danger)
                 continue
             reserved.add(path[-1])
             commands.append({"id": mouse.id, "path": [list(point) for point in path]})
@@ -68,16 +97,59 @@ class CoinEvacuationStrategy:
 
         if idle and state.turn_no % IDLE_LOG_EVERY == 0:
             log.info(
-                "turn %d: %d/%d mice idle: %s",
+                "turn %d: scout idle: %s",
                 state.turn_no,
-                len(idle),
-                len(state.mice),
                 dict(Counter(idle.values())),
             )
 
         if not commands:
             return None
         return {"roundId": state.round_id, "turnNo": state.turn_no, "mice": commands}
+
+    def _pick_scout(self, mice: Sequence[Mouse]) -> Mouse:
+        """Keep the current scout while alive; else the best equipped, healthiest mouse."""
+        for mouse in mice:
+            if mouse.id == self._scout:
+                return mouse
+        best = min(
+            mice,
+            key=lambda m: (-int(m.equipment.cap), -m.pocket.cheese, -m.hp, m.id),
+        )
+        self._scout = best.id
+        log.info("scout is now %s", best.id)
+        return best
+
+    def _follow(
+        self,
+        world: WorldMap,
+        mouse: Mouse,
+        danger: set[Point],
+        forbidden: set[Point],
+        exit_field: DistanceField,
+        coin_field: DistanceField,
+        frontier_field: DistanceField,
+        trail_field: DistanceField,
+    ) -> list[Point]:
+        """Walk the scout's safe trail, FOLLOW_GAP steps behind it; explore if cut off."""
+        traps = set(world.traps)
+        if mouse.position in danger or mouse.position in traps:
+            return escape_path(
+                world, mouse.position, danger | traps, mouse.speed, forbidden_end=forbidden
+            )
+        path = descend(world, exit_field, mouse.position, mouse.speed, forbidden_end=forbidden)
+        if path:
+            return path
+        if mouse.position in trail_field:
+            self._lost[mouse.id] = 0
+            if trail_field[mouse.position] <= FOLLOW_GAP:
+                return []
+            path = descend(world, trail_field, mouse.position, mouse.speed, forbidden_end=forbidden)
+            return _stop_at_gap(path, trail_field)
+        lost = self._lost.get(mouse.id, 0) + 1
+        self._lost[mouse.id] = lost
+        if lost <= FOLLOW_PATIENCE:
+            return []
+        return _plan(world, mouse, danger, forbidden, exit_field, coin_field, frontier_field)
 
     def _learn_from_moves(self, state: Arena) -> None:
         """Learn walls and traps from the last turn's results (moves[] is for turn - 1)."""
@@ -97,7 +169,7 @@ class CoinEvacuationStrategy:
                 self.world.mark_trap(path[move.steps - 1], fired)
 
     def _learn_entered(self, move: MoveResult, path: list[Point]) -> None:
-        """Cells the server says were entered are walkable, even if never seen."""
+        """Cells the server says were entered are walkable and on the safe trail."""
         if move.action != "move" or move.steps <= 0 or move.requested != len(path):
             return
         if move.reason not in (None, "collision", *CUT_REASONS):
@@ -107,6 +179,15 @@ class CoinEvacuationStrategy:
             return
         for cell in entered:
             self.world.mark_walkable(cell)
+            self.world.mark_trail(cell)
+
+
+def _stop_at_gap(path: list[Point], trail_field: DistanceField) -> list[Point]:
+    """Cut the path so it does not end closer to the scout than FOLLOW_GAP."""
+    trimmed = list(path)
+    while trimmed and trail_field[trimmed[-1]] < FOLLOW_GAP:
+        trimmed.pop()
+    return trimmed
 
 
 def ball_danger(world: WorldMap, state: Arena) -> set[Point]:

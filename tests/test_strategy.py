@@ -1,3 +1,4 @@
+import dataclasses
 import logging
 from typing import Any
 
@@ -10,6 +11,8 @@ from strategy.pathing import DistanceField
 
 SEALED_ROW = {(x, 1) for x in range(1, 7)}
 SEALED_WALLS = {(x, y) for x in range(8) for y in (0, 2)} | {(0, 1), (7, 1)}
+ROW = {(x, 1) for x in range(1, 10)}
+ROW_WALLS = {(x, y) for x in range(11) for y in (0, 2)} | {(0, 1)}
 
 
 def test_noop_strategy_returns_no_commands() -> None:
@@ -159,19 +162,16 @@ def test_mice_reserve_different_end_cells() -> None:
     mice = (make_mouse("mouse-1", (1, 1)), make_mouse("mouse-2", (3, 1)))
     arena = make_arena(mice, {(1, 1), (2, 1), (3, 1)}, coins=((2, 1),))
 
-    assert paths(CoinEvacuationStrategy().decide(arena)) == {
-        "mouse-1": [[2, 1]],
-        "mouse-2": [[3, 2], [3, 3], [3, 4]],
-    }
+    assert paths(CoinEvacuationStrategy().decide(arena)) == {"mouse-1": [[2, 1]]}
 
 
-def test_mouse_passes_through_an_ally_but_does_not_stop_on_it() -> None:
+def test_scout_passes_through_a_follower_but_does_not_stop_on_it() -> None:
     mice = (make_mouse("mouse-1", (1, 1)), make_mouse("mouse-2", (2, 1)))
     arena = make_arena(mice, {(1, 1), (2, 1), (3, 1), (4, 1)}, coins=((4, 1),))
 
+    # mouse-2 is a follower one step behind the scout, inside FOLLOW_GAP, so it waits
     assert paths(CoinEvacuationStrategy().decide(arena)) == {
         "mouse-1": [[2, 1], [3, 1], [4, 1]],
-        "mouse-2": [[3, 1]],
     }
 
 
@@ -236,7 +236,7 @@ def test_idle_mouse_is_reported_with_a_reason(caplog) -> None:
     with caplog.at_level(logging.INFO, logger="strategy.greedy"):
         assert CoinEvacuationStrategy().decide(arena) is None
 
-    assert "1/1 mice idle" in caplog.text
+    assert "scout idle" in caplog.text
     assert "no frontier" in caplog.text
 
 
@@ -311,16 +311,13 @@ def test_walks_to_the_nearest_frontier_by_path() -> None:
     assert paths(CoinEvacuationStrategy().decide(arena)) == {"mouse-1": [[1, 5]]}
 
 
-def test_second_mouse_still_heads_for_a_frontier_claimed_by_the_first() -> None:
+def test_follower_close_to_the_scout_waits() -> None:
     row = {(x, 1) for x in range(1, 6)}
     walls = {(x, 0) for x in range(7)} | {(x, 2) for x in range(7)} | {(0, 1)}
     mice = (make_mouse("a", (1, 1)), make_mouse("b", (2, 1)))
     arena = make_arena(mice, row, walls=walls)
 
-    assert paths(CoinEvacuationStrategy().decide(arena)) == {
-        "a": [[2, 1], [3, 1], [4, 1]],
-        "b": [[3, 1], [4, 1], [5, 1]],
-    }
+    assert paths(CoinEvacuationStrategy().decide(arena)) == {"a": [[2, 1], [3, 1], [4, 1]]}
 
 
 def test_cells_entered_by_a_move_become_known_walkable_cells() -> None:
@@ -353,7 +350,7 @@ def test_distance_fields_are_built_once_per_tick(monkeypatch: pytest.MonkeyPatch
 
     CoinEvacuationStrategy().decide(make_arena(mice, row, walls=walls))
 
-    assert len(calls) == 3  # exit, coins, frontier
+    assert len(calls) == 4  # exit, coins, frontier, trail
 
 
 def test_wounded_mouse_with_cheese_heals_instead_of_walking() -> None:
@@ -386,3 +383,40 @@ def test_wounded_mouse_in_a_ball_lane_flees_before_healing() -> None:
     arena = make_arena((mouse,), lane, balls=(Ball((5, 2), "down"),))
 
     assert paths(CoinEvacuationStrategy().decide(arena)) == {"mouse-1": [[6, 4]]}
+
+
+def test_follower_walks_the_trail_and_stops_at_the_gap() -> None:
+    strategy = CoinEvacuationStrategy()
+    strategy.world.round_id = "round-1"  # keep the prefilled trail
+    strategy.world.trail.update(ROW)
+    mice = (make_mouse("a", (9, 1)), make_mouse("b", (1, 1)))
+
+    result = strategy.decide(make_arena(mice, ROW, walls=ROW_WALLS))
+
+    # distance to the scout is 8; the walk of 3 steps would end 5 away, so it stops at 6
+    assert paths(result) == {"b": [[2, 1], [3, 1]]}
+
+
+def test_follower_explores_on_its_own_when_cut_off_from_the_trail() -> None:
+    strategy = CoinEvacuationStrategy()
+    mice = (make_mouse("a", (1, 1)), make_mouse("b", (3, 1)))
+    arena = make_arena(mice, {(1, 1), (3, 1)})
+
+    for _ in range(3):
+        assert set(paths(strategy.decide(arena))) == {"a"}
+    result = paths(strategy.decide(arena))
+
+    assert result["b"] == [[3, 2], [3, 3], [3, 4]]
+
+
+def test_scout_is_the_mouse_with_a_cap_and_is_replaced_when_it_dies() -> None:
+    strategy = CoinEvacuationStrategy()
+    capped = dataclasses.replace(make_mouse("b", (2, 1)), equipment=Equipment(cap=True))
+    pair = (make_mouse("a", (1, 1)), capped)
+    cells = {(1, 1), (2, 1)}
+
+    strategy.decide(make_arena(pair, cells))
+    assert strategy._scout == "b"
+
+    strategy.decide(make_arena((pair[0],), cells))
+    assert strategy._scout == "a"

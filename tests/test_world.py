@@ -109,3 +109,22 @@ def test_mark_walkable_adds_a_cell_and_keeps_walls_walls() -> None:
 
     assert (1, 2) in world.cells
     assert (2, 1) not in world.cells
+
+
+def test_trail_collects_mouse_cells_and_drops_trap_cells() -> None:
+    world = WorldMap()
+    world.update(_arena(1, mice=[(3, 3)]))
+    world.mark_trail((3, 4))
+    assert world.trail == {(3, 3), (3, 4)}
+
+    world.mark_trap((3, 4), 1)
+    world.mark_trail((3, 4))
+
+    assert world.trail == {(3, 3)}
+
+
+def test_a_new_round_wipes_the_trail() -> None:
+    world = WorldMap()
+    world.update(_arena(1, mice=[(3, 3)]))
+    world.update(_arena(2, round_id="r2"))
+    assert world.trail == set()

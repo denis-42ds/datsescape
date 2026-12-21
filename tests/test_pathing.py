@@ -116,3 +116,10 @@ def test_escape_path_skips_forbidden_end() -> None:
     world = make_world(CORRIDOR)
 
     assert escape_path(world, (1, 0), {(1, 0)}, 3, forbidden_end={(0, 0)}) == [(2, 0)]
+
+
+def test_allowed_cells_restrict_the_search() -> None:
+    world = make_world(CORRIDOR)
+    field = distance_field(world, [(5, 0)], allowed={(5, 0), (4, 0), (2, 0)})
+
+    assert set(field) == {(5, 0), (4, 0)}
