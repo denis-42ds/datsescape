@@ -14,6 +14,7 @@ def distance_field(
     goals: Iterable[Point],
     *,
     blocked: Collection[Point] = (),
+    allowed: Collection[Point] | None = None,
     max_dist: int | None = None,
 ) -> DistanceField:
     """Multi-source reverse BFS over known walkable cells.
@@ -28,6 +29,8 @@ def distance_field(
     for goal in goals:
         if goal in dist or goal in blocked or not world.is_walkable(goal):
             continue
+        if allowed is not None and goal not in allowed:
+            continue
         dist[goal] = 0
         queue.append(goal)
     while queue:
@@ -37,6 +40,8 @@ def distance_field(
             continue
         for cell in neighbours(current):
             if cell in dist or cell in blocked or not world.is_walkable(cell):
+                continue
+            if allowed is not None and cell not in allowed:
                 continue
             dist[cell] = next_dist
             queue.append(cell)
