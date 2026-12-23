@@ -90,6 +90,7 @@ DATS_RECORD_PATH=recordings/baseline_r[round number].jsonl python main.py 2>&1 |
 # afterwards
 python -m tools.render recordings/baseline_r[round number].jsonl  # summary + replay.html
 python -m tools.render recordings/baseline_r[round number].jsonl --round ID -o other.html
+python -m tools.peek start|depth|frontier|teeth|alive|traps --round ID
 grep -E "died|ball|hatch|trap|teleport" recordings/game.log | head -40
 ```
 
