@@ -1,5 +1,7 @@
 # DatsEscape bot
 
+**Status:** the test server was shut down; see `docs/RETROSPECTIVE.md` for the outcome and lessons.
+
 Algorithmic Python bot for the DatsEscape gamethon (HTTP + JSON game server).
 The competition is over; the bot is being improved on the test server (`https://games-test.datsteam.dev`).
 
